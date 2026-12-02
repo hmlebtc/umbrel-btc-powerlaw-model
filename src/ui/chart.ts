@@ -568,7 +568,8 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
         }
         var q = hi ? RF.percentileOf(rf, hi.h, pricePt.v) : NaN;
         // grid inverse: an approximation of the server's exact percentile (U7)
-        if (isFinite(q)) rows.push(row("Percentile", "≈" + q.toFixed(1) + "%", C.axis));
+        // at the grid's ends the estimate is a bound (v0.3.0 review 5)
+        if (isFinite(q)) rows.push(row("Percentile", q <= 0.1 ? "<0.1%" : (q >= 99.9 ? ">99.9%" : "≈" + q.toFixed(1) + "%"), C.axis));
       }
       var items = [], vi;
       for (vi = 0; vi < RF_LINES.length; vi++) {
@@ -1094,6 +1095,9 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   function residualQuantile(resid) {
     var o = model.off;
     var xs = [o.p025, o.p165, o.p835, o.p975];
+    // (v0.3.0) a payload without the four anchors (the published power law: a trend
+    // with no bands) has no quantile; every fitted record carries all four
+    for (var k = 0; k < 4; k++) if (typeof xs[k] !== "number" || !isFinite(xs[k])) return NaN;
     var qs = [2.5, 16.5, 83.5, 97.5];
     if (resid <= xs[0]) {
       var f0 = xs[0] - (xs[1] - xs[0]);

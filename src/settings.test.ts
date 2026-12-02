@@ -567,3 +567,64 @@ test('R11: auto mode, fresh installs and manual files that already have the keys
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// v0.3.0: the `fitSource` setting (live | published), validated like `model`.
+// ---------------------------------------------------------------------------
+
+test("fitSource: defaults to 'live'; an old settings.json without it loads as 'live' with no reset", () => {
+  assert.equal(defaultSettings().fitSource, 'live');
+  const dir = mkdtempSync(join(tmpdir(), 'bpl-settings-'));
+  try {
+    const old: Record<string, unknown> = { ...defaultSettings() };
+    delete old.fitSource;
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify(old), 'utf8');
+    const loaded = loadSettings(dir);
+    assert.equal(loaded.fitSource, 'live');
+    assert.deepEqual(validateSettings(loaded).resetFields, []);
+    // a v0.2.0 file (no fitSource) keeps every other value it had
+    assert.equal(loaded.model, old.model);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fitSource: BPL_FIT_SOURCE seeds the first boot; a bad seed falls back to the default', () => {
+  assert.equal(seedSettingsFromEnv({ BPL_FIT_SOURCE: 'published' } as NodeJS.ProcessEnv).fitSource, 'published');
+  assert.equal(seedSettingsFromEnv({ BPL_FIT_SOURCE: 'live' } as NodeJS.ProcessEnv).fitSource, 'live');
+  assert.equal(seedSettingsFromEnv({ BPL_FIT_SOURCE: 'frozen' } as NodeJS.ProcessEnv).fitSource, 'live');
+  assert.equal(seedSettingsFromEnv({} as NodeJS.ProcessEnv).fitSource, 'live');
+  // the seed is first-boot only: a saved file wins over the env
+  const dir = mkdtempSync(join(tmpdir(), 'bpl-settings-'));
+  try {
+    assert.equal(loadSettings(dir, { BPL_FIT_SOURCE: 'published' } as NodeJS.ProcessEnv).fitSource, 'published');
+    assert.equal(loadSettings(dir, { BPL_FIT_SOURCE: 'live' } as NodeJS.ProcessEnv).fitSource, 'published');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fitSource: validateSettings reports and reverts a bad value; a good one passes', () => {
+  const bad = validateSettings(withDefaults({ fitSource: 'frozen' as never }));
+  assert.ok(bad.errors.some((e) => e.includes('fitSource')));
+  assert.deepEqual(bad.resetFields, ['fitSource']);
+  assert.equal(bad.settings.fitSource, 'live');
+  assert.deepEqual(validateSettings(withDefaults({ fitSource: 'published' })).errors, []);
+});
+
+test('fitSource: a hostile persisted value is reverted on load; PUT rejects it without applying', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bpl-settings-'));
+  try {
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...defaultSettings(), fitSource: 7 }), 'utf8');
+    assert.equal(loadSettings(dir).fitSource, 'live');
+    const store = new SettingsStore(dir, defaultSettings());
+    const bad = store.update({ fitSource: 'x' as never });
+    assert.equal(bad.ok, false);
+    assert.equal(store.get().fitSource, 'live');
+    assert.equal(store.update({ fitSource: 'published' }).ok, true);
+    assert.equal(store.get().fitSource, 'published');
+    assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')).fitSource, 'published', 'persisted');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -231,6 +231,13 @@ const PAGE_HEAD: string = String.raw`<!doctype html>
   .usd-abbr { display: none; }
   .ro-l .sym { text-transform: none; }
   .rf-stale { align-self: center; cursor: help; }
+  /* v0.3.0 Values switch: the neutral "published" chip and the notes that stand in
+     for what the published sets do not have */
+  .pub-chip { align-self: center; cursor: help; }
+  #valuesCtl { flex-wrap: wrap; }
+  #valuesCtl .seg-group { flex: none; }
+  #valuesCtl .seg { white-space: nowrap; }
+  .pub-note { font-size: 11.5px; color: var(--faint); }
   .pt-stats { margin-bottom: 12px; }
   table.ptable { font-size: 13.5px; }
   .ptable th .th-sub { display: block; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--faint); font-size: 10.5px; margin-top: 1px; }
@@ -375,13 +382,13 @@ const PAGE_BODY: string = String.raw`</span>
 <main>
   <section class="card" id="readoutsCard" aria-label="Model readouts">
     <div class="ro-grid">
-      <div class="ro"><div class="ro-l"><span data-rf="Fair value now">Fair value now</span> <button class="infobtn" type="button" data-help="fairValue" aria-label="About: Fair value now" data-rf-aria="About: Fair value now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_fairValue">&mdash;</div><div class="ro-sub" data-rf="50% line today">trend price today</div></div>
-      <div class="ro"><div class="ro-l"><span data-rf="Deviation">Deviation</span> <button class="infobtn" type="button" data-help="deviation" aria-label="About: Deviation" data-rf-aria="About: Deviation" aria-expanded="false">i</button></div><div class="ro-v" id="ro_deviation">&mdash;</div><div class="ro-sub" data-rf="spot vs fair value">spot vs trend</div></div>
-      <div class="ro"><div class="ro-l"><span data-rf="Current percentile">Current quantile</span> <button class="infobtn" type="button" data-help="quantile" aria-label="About: Current quantile" data-rf-aria="About: Current percentile" aria-expanded="false">i</button></div><div class="ro-v" id="ro_quantile">&mdash;</div><div class="ro-sub" data-rf="where spot sits on the ladder">residual percentile</div></div>
+      <div class="ro"><div class="ro-l"><span data-rf="Fair value now">Fair value now</span> <button class="infobtn" type="button" data-help="fairValue" aria-label="About: Fair value now" data-rf-aria="About: Fair value now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_fairValue">&mdash;</div><div class="ro-sub" id="ro_fairValue_sub" data-rf="50% line today">trend price today</div></div>
+      <div class="ro"><div class="ro-l"><span data-rf="Deviation">Deviation</span> <button class="infobtn" type="button" data-help="deviation" aria-label="About: Deviation" data-rf-aria="About: Deviation" aria-expanded="false">i</button></div><div class="ro-v" id="ro_deviation">&mdash;</div><div class="ro-sub" id="ro_deviation_sub" data-rf="spot vs fair value">spot vs trend</div></div>
+      <div class="ro"><div class="ro-l"><span data-rf="Current percentile">Current quantile</span> <button class="infobtn" type="button" data-help="quantile" aria-label="About: Current quantile" data-rf-aria="About: Current percentile" aria-expanded="false">i</button></div><div class="ro-v" id="ro_quantile">&mdash;</div><div class="ro-sub" id="ro_quantile_sub" data-rf="where spot sits on the ladder">residual percentile</div></div>
       <div class="ro"><div class="ro-l"><span data-rf="Floor now">Exponent n</span> <button class="infobtn" type="button" data-help="exponentN" aria-label="About: Exponent n" data-rf-aria="About: Floor now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_n">&mdash;</div><div class="ro-sub" id="ro_n_sub"></div></div>
       <div class="ro"><div class="ro-l"><span data-rf="Anchor exponent">Coefficient A</span><span class="sym" data-rf=" b1"></span> <button class="infobtn" type="button" data-help="coeffA" aria-label="About: Coefficient A" data-rf-aria="About: Anchor exponent b1" aria-expanded="false">i</button></div><div class="ro-v" id="ro_A">&mdash;</div><div class="ro-sub" id="ro_A_sub"></div></div>
       <div class="ro"><div class="ro-l"><span data-rf="Decay">R&#178;</span><span class="sym" data-rf=" c"></span> <button class="infobtn" type="button" data-help="r2" aria-label="About: R squared" data-rf-aria="About: Decay c" aria-expanded="false">i</button></div><div class="ro-v" id="ro_r2">&mdash;</div><div class="ro-sub" id="ro_r2_sub" data-rf="decay at the current height">goodness of fit</div></div>
-      <div class="ro"><div class="ro-l"><span data-rf="Top now">&#963; residual</span> <button class="infobtn" type="button" data-help="sigma" aria-label="About: sigma residual" data-rf-aria="About: Top now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_sigma">&mdash;</div><div class="ro-sub" data-rf="99.9% line today">log10 std-dev</div></div>
+      <div class="ro"><div class="ro-l"><span data-rf="Top now">&#963; residual</span> <button class="infobtn" type="button" data-help="sigma" aria-label="About: sigma residual" data-rf-aria="About: Top now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_sigma">&mdash;</div><div class="ro-sub" id="ro_sigma_sub" data-rf="99.9% line today">log10 std-dev</div></div>
       <div class="ro"><div class="ro-l"><span data-rf="Block height">Days since genesis</span> <button class="infobtn" type="button" data-help="days" aria-label="About: Days since genesis" data-rf-aria="About: Block height" aria-expanded="false">i</button></div><div class="ro-v" id="ro_days">&mdash;</div><div class="ro-sub" id="ro_days_sub" data-rf="chain height">t, epoch 2009-01-03</div></div>
       <div class="ro"><div class="ro-l">Next auto-refit <button class="infobtn" type="button" data-help="nextRefit" aria-label="About: Next auto-refit" aria-expanded="false">i</button></div><div class="ro-v" id="ro_nextRefit">&mdash;</div><div class="ro-sub" id="ro_nextRefit_sub"></div></div>
     </div>
@@ -394,17 +401,17 @@ const PAGE_BODY: string = String.raw`</span>
       <span class="hint" id="bandModeNote"></span>
     </div>
     <div class="chart-explain" id="explainPanel" style="display:none">
-      <p>The green line is Bitcoin's actual daily price; the ring at the end is the live price for today, which isn't final until the day closes. The white line is the power-law trend fitted to the entire history - it is refit from scratch at every update, so it can shift slightly as new data arrives.</p>
-      <p>The dotted lines are percentiles of the model's own history: price has historically closed below the 97.5% line on 97.5% of all days, below the 16.5% line on only 16.5% of days, and so on. The default four (2.5/16.5/83.5/97.5) are the classic porkopolis set; open 'More bands' in the legend to add others, including the 50% median. They are descriptions of the past, not statistical guarantees about the future. In quantile-regression mode each dotted line is fitted separately and the funnel narrows over time instead of keeping a constant width. The outermost 0.01% and 99.99% lines are effectively Bitcoin's historical floor and ceiling - touched only on the most extreme days in fifteen years - so they are driven by a handful of events. Treat them as reference rails, not statistical bands.</p>
+      <p data-pub="Published values: the white line is the trend formula commonly attributed to %PLSRC%, as quoted in secondary sources - a fixed formula that does not move when the app refits (switch Values to Live refit for the app's own fit). The green line is Bitcoin's actual daily price; the ring at the end is the live price for today, which isn't final until the day closes.">The green line is Bitcoin's actual daily price; the ring at the end is the live price for today, which isn't final until the day closes. The white line is the power-law trend fitted to the entire history - it is refit from scratch at every update, so it can shift slightly as new data arrives.</p>
+      <p data-pub="No percentile lines are drawn: the published formula is a trend only, and the app does not borrow bands from its own refit to dress it up. The year-end table and the CSV export therefore carry the trend alone.">The dotted lines are percentiles of the model's own history: price has historically closed below the 97.5% line on 97.5% of all days, below the 16.5% line on only 16.5% of days, and so on. The default four (2.5/16.5/83.5/97.5) are the classic porkopolis set; open 'More bands' in the legend to add others, including the 50% median. They are descriptions of the past, not statistical guarantees about the future. In quantile-regression mode each dotted line is fitted separately and the funnel narrows over time instead of keeping a constant width. The outermost 0.01% and 99.99% lines are effectively Bitcoin's historical floor and ceiling - touched only on the most extreme days in fifteen years - so they are driven by a handful of events. Treat them as reference rails, not statistical bands.</p>
       <p>Left of the 'today' line is history; right of it is the same formula extended forward. The hatched area past ~2040 is where the model's own authors say it should not be trusted. Halving lines mark Bitcoin's supply-cut events (dashed ones are estimates).</p>
-      <p>The oscillator below divides price by trend (1.0x = exactly on trend) - it is the same information as the bands, flattened out. Drag to move around the chart, hold Shift and drag to select a range to zoom into, scroll to zoom at the cursor, and double-click to reset the view.</p>
+      <p data-pub="The oscillator below divides price by the published trend (1.0x = exactly on it); with no published bands there are no guide lines. Drag to move around the chart, hold Shift and drag to select a range to zoom into, scroll to zoom at the cursor, and double-click to reset the view.">The oscillator below divides price by trend (1.0x = exactly on trend) - it is the same information as the bands, flattened out. Drag to move around the chart, hold Shift and drag to select a range to zoom into, scroll to zoom at the cursor, and double-click to reset the view.</p>
     </div>
     <div class="chart-explain" id="explainPanelRf" style="display:none">
-      <p>This is the Refraction model, created by Plan C (@TheRealPlanC). The app is an independent re-implementation: it refits every line from its own data at each update and copies no numbers from his charts. The green line is Bitcoin's actual daily price; the ring at the end is the live price for today, which isn't final until the day closes.</p>
+      <p data-pub="This is the Refraction model, created by Plan C (@TheRealPlanC), shown with published values: the anchor and decay coefficients %RFSRC% published with his tables for the daily close of %RFDATE%. The nine lines are implied by those tables - he does not state where each one sits, so their positions are inferred by the app. These numbers are frozen: they do not move when the app refits (switch Values to Live refit for the app's own, independent fit). The green line is Bitcoin's actual daily price; the ring at the end is the live price for today, which isn't final until the day closes.">This is the Refraction model, created by Plan C (@TheRealPlanC). The app is an independent re-implementation: it refits every line from its own data at each update and copies no numbers from his charts. The green line is Bitcoin's actual daily price; the ring at the end is the live price for today, which isn't final until the day closes.</p>
       <p>The model keeps time in blocks, not calendar days. Block height - the number of blocks mined so far - is the network's own clock ("protocol time"): it is what the supply schedule and the halvings run on, and it does not tick at exactly the same rate as the calendar. Past dates use the real chain height at each day's close; future dates add 144 blocks a day, the protocol's target of one block every ten minutes.</p>
       <p>The solid blue line is the anchor: the 5% line, a straight power of block height drawn so that price has closed below it on only 5% of days. The lines above it measure how far price has run above the anchor, and that reach shrinks as the chain grows - each one bends gradually toward the anchor, so the band narrows over time instead of keeping a constant width. The lines below the anchor (1% and the 0.1% floor) stay parallel to it.</p>
       <p>Every line is a percentile of the model's own history: price has closed below the 50% line - the model's fair value, in white - on half of all days, below the 95% line on 95% of days, and below the 0.1% floor on about one day in a thousand. The shaded zones between the lines run from cool (low in the range) to hot (high in the range); open 'More bands' for the 1/15/25/75% lines. <span id="rfExplainSources">Prices are Coin Metrics daily closes, the series the author uses. </span>Block heights come from Coin Metrics daily block counts, checked against mempool.space; the live chain tip comes from mempool.space, Blockstream and blockchain.info.</p>
-      <p>Caveats: the lines are calibrated on the same history they describe, so they are descriptions of the past, not guarantees about the future. The 99.9% top rests on a handful of extreme days. If Coin Metrics prices are unavailable the app falls back to its own price series, which moves the top line by several percent (the corner note says which series is in use). The author publishes five-year projections; everything right of 'today' is the fitted model extended forward at 144 blocks a day, and the hatched area from ~2040 marks the far range, well beyond anything he has published. Not financial advice.</p>
+      <p data-pubrf="Caveats: the published lines are frozen at one day's values and describe the past, not the future; their positions are inferred from the author's tables rather than stated by him, and a percentile read between them is an estimate. The 99.9% top rests on a handful of extreme days. The app's own price series does not move these lines. The author publishes five-year projections; everything right of 'today' is the published lines extended forward at 144 blocks a day, and the hatched area from ~2040 marks the far range, well beyond anything he has published. Not financial advice.">Caveats: the lines are calibrated on the same history they describe, so they are descriptions of the past, not guarantees about the future. The 99.9% top rests on a handful of extreme days. If Coin Metrics prices are unavailable the app falls back to its own price series, which moves the top line by several percent (the corner note says which series is in use). The author publishes five-year projections; everything right of 'today' is the fitted model extended forward at 144 blocks a day, and the hatched area from ~2040 marks the far range, well beyond anything he has published. Not financial advice.</p>
       <p>The oscillator below divides price by the fair value (1.0x = exactly on the 50% line), with the other visible lines as guide curves. Drag to move around the chart, hold Shift and drag to select a range to zoom into, scroll to zoom at the cursor, and double-click to reset the view.</p>
     </div>
     <div class="chart-controls">
@@ -415,6 +422,14 @@ const PAGE_BODY: string = String.raw`</span>
         </div>
         <button class="infobtn" type="button" data-help="modelSwitch" aria-label="About: Model switch" aria-expanded="false">i</button>
         <span class="chip chip-warn rf-stale" id="rfStaleChip" role="status" style="display:none"></span>
+      </div>
+      <div class="ctl-group" id="valuesCtl"><span class="ctl-label">Values</span>
+        <div class="seg-group" role="group" aria-label="Values">
+          <button class="seg seg-on" id="values_live" type="button" aria-pressed="true">Live refit</button>
+          <button class="seg" id="values_published" type="button" aria-pressed="false" disabled title="Loading the model&hellip;">Published</button>
+        </div>
+        <button class="infobtn" type="button" data-help="valuesSwitch" aria-label="About: Values switch" aria-expanded="false">i</button>
+        <span class="chip chip-info pub-chip" id="pubChip" role="status" style="display:none" title="The page shows the models' published, fixed values; the app's own refit keeps running but is not shown.">published values &mdash; not refit</span>
       </div>
       <div class="ctl-group"><span class="ctl-label">X</span>
         <div class="seg-group" role="group" aria-label="X axis mode">
@@ -449,6 +464,7 @@ const PAGE_BODY: string = String.raw`</span>
       <button class="lg-band" type="button" id="lg_p165" data-band="p165" aria-pressed="true" aria-label="Toggle the 16.5% line"><span class="lg-sw" style="background:#03a9f4"></span>16.5%</button>
       <button class="lg-band" type="button" id="lg_p835" data-band="p835" aria-pressed="true" aria-label="Toggle the 83.5% line"><span class="lg-sw" style="background:#03a9f4"></span>83.5%</button>
       <button class="lg-band" type="button" id="lg_p975" data-band="p975" aria-pressed="true" aria-label="Toggle the 97.5% line"><span class="lg-sw" style="background:#f44336"></span>97.5%</button>
+      <span class="pub-note" id="pubBandsNote" style="display:none">Bands are not published for this model &mdash; trend only</span>
       </span>
       <span class="lg-set" id="rfLegendMain" style="display:none">
         <span class="lg"><span class="lg-sw" style="background:#42a04c"></span>Price</span>
@@ -581,6 +597,17 @@ const PAGE_BODY: string = String.raw`</span>
               <th scope="col">95%</th>
               <th scope="col">99.9%</th>
             </tr>
+            <tr id="ytHeadPubPrice" style="display:none">
+              <th scope="col">Year</th>
+              <th scope="col">Actual close</th>
+              <th scope="col">Trend</th>
+            </tr>
+            <tr id="ytHeadPubHoldings" style="display:none">
+              <th scope="col">Year</th>
+              <th scope="col">BTC</th>
+              <th scope="col">Actual value</th>
+              <th scope="col">Trend</th>
+            </tr>
             <tr id="ytHeadRfHoldings" style="display:none">
               <th scope="col">Year</th>
               <th scope="col">BTC</th>
@@ -596,7 +623,7 @@ const PAGE_BODY: string = String.raw`</span>
           <tbody id="yearTableRows"></tbody>
         </table>
       </div>
-      <div class="ytable-foot" id="yearTableFoot" style="display:none" data-rf="Years after today are the fitted model extended forward at 144 blocks a day; the author publishes five-year projections, and the faded years from ~2040 are far beyond them.">Years beyond ~2040 exceed the model author's stated validity horizon.</div>
+      <div class="ytable-foot" id="yearTableFoot" style="display:none" data-pubrf="Years after today are the published lines extended forward at 144 blocks a day; the author publishes five-year projections, and the faded years from ~2040 are far beyond them." data-rf="Years after today are the fitted model extended forward at 144 blocks a day; the author publishes five-year projections, and the faded years from ~2040 are far beyond them.">Years beyond ~2040 exceed the model author's stated validity horizon.</div>
     </div>
   </section>
 
@@ -641,6 +668,14 @@ const PAGE_BODY: string = String.raw`</span>
                 <option value="refraction">Refraction (Plan C)</option>
               </select>
               <div class="field-err" id="err_model"></div>
+            </div>
+            <div class="field">
+              <div class="field-head"><label for="cfg_fitSource">Values</label><button class="infobtn" type="button" data-help="fitSource" aria-label="About: Values" aria-expanded="false">i</button></div>
+              <select id="cfg_fitSource">
+                <option value="live">Live refit</option>
+                <option value="published">Published (fixed)</option>
+              </select>
+              <div class="field-err" id="err_fitSource"></div>
             </div>
             <div class="field">
               <div class="field-head"><label for="cfg_bandMode">Band mode <span class="lbl-note">(power-law model only)</span></label><button class="infobtn" type="button" data-help="bandMode" aria-label="About: Band mode" aria-expanded="false">i</button></div>

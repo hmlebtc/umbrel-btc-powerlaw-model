@@ -6,6 +6,7 @@
  * every A/n/sigma value is computed at fit time.
  */
 
+import type { PublishedPowerLaw, PublishedRefraction } from './published.js';
 import type { RefractionFit } from './refraction.js';
 
 // ---------------------------------------------------------------------------
@@ -381,6 +382,13 @@ export type SourceMode = 'auto' | 'manual';
 /** Which model the dashboard's chart/readouts show (both are always fitted). */
 export type ModelKind = 'powerLaw' | 'refraction';
 
+/**
+ * Where the displayed numbers come from (v0.3.0): the app's own live refit, or the
+ * models' published fixed constants (src/published.ts). A display choice only:
+ * selecting it never triggers a refit.
+ */
+export type FitSource = 'live' | 'published';
+
 export interface EnabledSources {
   blockchainInfo: boolean;
   bitstamp: boolean;
@@ -424,6 +432,8 @@ export interface Settings {
   bandMode: BandMode;
   /** Displayed model (v0.2.0); selecting it never triggers a refit. */
   model: ModelKind;
+  /** Live refit or published values (v0.3.0); selecting it never triggers a refit. */
+  fitSource: FitSource;
   /** `auto` uses every source; `manual` honours enabledSources. */
   sourceMode: SourceMode;
   enabledSources: EnabledSources;
@@ -527,6 +537,28 @@ export interface ApiStatus {
   sources: SourceStatus[];
   /** Refraction model now (v0.2.0); absent when there is no refraction fit. */
   refraction?: StatusRefraction;
+  /** The models' PUBLISHED constants evaluated now (v0.3.0, additive). */
+  published?: StatusPublished;
+}
+
+/**
+ * `/api/status.published` (v0.3.0): the published sets of src/published.ts evaluated
+ * NOW under the same height and spot rules as the live blocks. `refraction` is absent
+ * when no block height is known; every spot-derived field is null without a spot.
+ */
+export interface StatusPublished {
+  powerLaw: { fairValueNow: number; deviationPct: number | null };
+  refraction?: {
+    heightNow: number;
+    heightIsLive: boolean;
+    fairValueNow: number;
+    floorNow: number;
+    anchorNow: number;
+    topNow: number;
+    deviationPct: number | null;
+    /** From the published set's nine-point grid: an approximation. */
+    percentile: number | null;
+  };
 }
 
 export interface ApiModel {
@@ -546,6 +578,8 @@ export interface ApiModel {
   milestones: Milestones;
   /** The current record's Refraction fit + `priceSeries` (v0.2.0); absent when it has none. */
   refraction?: RefractionRecord;
+  /** The models' published constants (v0.3.0, static; src/published.ts). */
+  published?: { powerLaw: PublishedPowerLaw; refraction: PublishedRefraction };
   history: Array<{
     fittedAt: string;
     a: number;

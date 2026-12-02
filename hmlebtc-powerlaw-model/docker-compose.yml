@@ -39,7 +39,7 @@ services:
   web:
     # Pin the exact released version - never `:latest`, never `v`-prefixed.
     # Bump in lockstep with umbrel-app.yml `version:` on every release.
-    image: ghcr.io/hmlebtc/umbrel-btc-powerlaw-model:0.2.0
+    image: ghcr.io/hmlebtc/umbrel-btc-powerlaw-model:0.3.0
     restart: on-failure
     stop_grace_period: 30s
     volumes:
@@ -55,4 +55,5 @@ services:
       # Model shown on the dashboard: powerLaw (default) | refraction. Both are always fitted;
       # this only picks which one is displayed.
       BPL_MODEL: powerLaw
+      BPL_FIT_SOURCE: live
       BPL_SOURCE_MODE: auto

@@ -92,16 +92,30 @@ export function heightNow(
   record: RefractionRecord,
   nowMs: number,
 ): { height: number; live: boolean } {
+  const known = storeHeightNow(heightStore, nowMs);
+  if (known) return known;
+  return { height: projectFromDayEnd(record.lastHeight, dayEndMs(record.dataEnd), nowMs), live: false };
+}
+
+/**
+ * The same rule without a fit to fall back on (v0.3.0, the published block): the
+ * live tip when fresh, else the last stored height projected from the end of its day;
+ * null when the store knows no height at all.
+ */
+export function storeHeightNow(heightStore: HeightStore, nowMs: number): { height: number; live: boolean } | null {
   const tip = heightStore.tip();
   if (tip && nowMs - Date.parse(tip.at) <= TIP_FRESH_MS && nowMs >= Date.parse(tip.at) - 60_000) {
     return { height: tip.height, live: true };
   }
   const series = heightStore.series();
   const last = series[series.length - 1];
-  const baseH = last ? last.h : record.lastHeight;
-  const baseEnd = last ? dayEndMs(last.date) : dayEndMs(record.dataEnd);
+  if (!last) return null;
+  return { height: projectFromDayEnd(last.h, dayEndMs(last.date), nowMs), live: false };
+}
+
+function projectFromDayEnd(baseH: number, baseEnd: number, nowMs: number): number {
   const elapsedDays = Math.max(0, (nowMs - baseEnd) / DAY_MS);
-  return { height: Math.round(baseH + REFRACTION_BLOCKS_PER_DAY * elapsedDays), live: false };
+  return Math.round(baseH + REFRACTION_BLOCKS_PER_DAY * elapsedDays);
 }
 
 // Per-fit cache: the exact percentile needs the fit's closes and two sorts; /api/status
