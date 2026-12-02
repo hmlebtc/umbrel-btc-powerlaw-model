@@ -25,12 +25,12 @@
  *     b0 = -29.445, b1 = 5.722, c = 0.1968, alpha = 5/4 (alpha is a model-definition
  *     constant, the same REFRACTION_ALPHA the engine uses).
  * He does NOT publish where each percentile line sits. The nine line offsets below
- * are back-solved from his published tables (work/analysis/numeric-check.md):
+ * are back-solved from his published tables for the closes of 24 and 25 Nov 2026:
  *   - 0.1, 25, 50, 75, 95, 99.9: the values re-solved with the coefficients PINNED at
- *     the published 3-4 decimal roundings above (numeric-check Q4b / finding 5), so
- *     the set is self-consistent with those rounded coefficients;
- *   - 1 and 15: single-cell values (finding 4: d_1 from one cell of the 24 Nov table,
- *     z_15 from that table's 15th-percentile row);
+ *     the published 3-4 decimal roundings above, so the set is self-consistent with
+ *     those rounded coefficients;
+ *   - 1 and 15: single-cell values (d_1 from one cell of the 24 Nov table, z_15 from
+ *     that table's 15th-percentile row);
  *   - 5: exactly 0 — the 5% line IS the anchor.
  * With these rounded coefficients the lines reproduce his published 25 Nov table to
  * within about 0.05% (worst cell 0.06% at the golden fixture's heights; 0.008% at the

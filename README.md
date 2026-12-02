@@ -5,10 +5,12 @@
 An [Umbrel](https://umbrel.com/) app that keeps a Bitcoin power-law model - `price = A * t^n`, where `t`
 is days since the genesis block (2009-01-03 UTC) - continuously refit against the freshest data it can
 find, and charts it the way [porkopolis.io/thechart](https://porkopolis.io/thechart) does: a power
-regression plus individually toggleable residual-percentile lines, projected out to 2045. Nothing about the fitted curve
-is hard-coded anywhere in this repo - every coefficient, band, and milestone the dashboard shows is
-recomputed from data each time the model refits. The published values you may have seen elsewhere
-(exponent `n` around 5.7, `R²` around 0.95) only ever appear here as test-tolerance corridors and in this
+regression plus individually toggleable residual-percentile lines, projected out to 2045. In the default Live mode nothing about the
+fitted curve is hard-coded - every coefficient, band, and milestone the dashboard shows is recomputed from
+data each time the model refits. Since v0.3.0 a **Values** switch can instead show each model's published,
+fixed numbers; those live in exactly one file, `src/published.ts`, which Live never reads (see
+[Live and published values](#live-and-published-values)). The published values you may have seen elsewhere
+(exponent `n` around 5.7, `R²` around 0.95) otherwise appear here only as test-tolerance corridors and in this
 README's prose, never as defaults the app falls back to. Every readout tile, chart, and settings field also
 carries a built-in explainer (small (i) buttons and a collapsible "What am I looking at?" chart panel) that
 spells out in plain English what the number means and where it comes from, without leaving the dashboard.
@@ -16,7 +18,9 @@ spells out in plain English what the number means and where it comes from, witho
 Since v0.2.0 the app also offers a second model, **Refraction** (by Plan C, [@TheRealPlanC](https://x.com/TheRealPlanC)
 on X), which measures time in blocks mined instead of calendar days and draws a percentile fan that bends
 toward a fixed anchor line as the chain grows. A **Model: Power law | Refraction** switch on the chart flips the
-whole page between the two; power-law mode is unchanged from v0.1.8. See [The Refraction model](#the-refraction-model).
+whole page between the two; power-law mode is unchanged from v0.1.8. See [The Refraction model](#the-refraction-model). Since v0.3.0 a
+**Values: Live refit | Published** switch next to it chooses between the app's own refit (the default) and
+the models' published constants; see [Live and published values](#live-and-published-values).
 
 ## The model
 
@@ -192,8 +196,9 @@ is refit from the stored data on every refit, in order:
 The steps run in this fixed order with no iteration between them, and two runs on the same data give
 bit-identical results. One fit takes roughly 0.3 seconds on a desktop CPU.
 
-**Why refit instead of pinning the author's numbers.** The same reason as the power-law side: no fitted
-coefficient is ever hard-coded here. The parameters move as data accumulates - for example `c` is about
+**Why refit instead of pinning the author's numbers.** The same reason as the power-law side: in Live mode no
+fitted coefficient is hard-coded (the author's published constants are available separately, in Published
+mode - see [Live and published values](#live-and-published-values)). The parameters move as data accumulates - for example `c` is about
 0.175 when fitted on data to the end of 2022 and about 0.197 on data to November 2026 - so a pinned value would
 quietly go stale, and a refit lets the dashboard show how the model actually changes as the chain grows.
 
@@ -201,7 +206,8 @@ quietly go stale, and a refit lets the dashboard show how the model actually cha
 block heights, the engine reproduces every cell of the author's published tables for the closes of 24 and 25
 November 2026 to within $0.50 (41 of 41 cells). On the 24 November dataset (5,974 closes from 2010-07-18) it
 fits `b0 = -29.4454`, `b1 = 5.7220`, `c = 0.19682`, against his published -29.445 / 5.722 / 0.1968. Those
-published values appear in this repo only in tests and in this prose, never as defaults.
+published values appear in this repo only in tests, in this prose and in `src/published.ts`, which only
+Published mode reads - never as Live defaults.
 
 **Which prices the fit uses.** When Coin Metrics daily closes are stored, the fit uses those - the author's
 own series, which is why the app can track his tables so closely. If they are unavailable, the fit falls back
@@ -246,6 +252,60 @@ Refraction mode the whole page follows the switch:
 Per-line visibility choices for this mode are stored separately from the power-law band choices. The
 chart's data past 2040 is still hatched, but in this mode the note says that the author publishes
 five-year projections and anything further out is extrapolation.
+
+## Live and published values
+
+A **Values: Live refit | Published** switch sits next to the Model switch above the chart, and the same
+choice is the **Values** select in the Settings drawer (`fitSource`). Both read and write the same
+server-side setting, so the choice follows you across devices. Switching only changes what is displayed: it
+never starts a refit, and the live refit keeps running on its schedule whichever you view. In Published mode
+a chip on the page says "published values - not refit", and the Year-end table's CSV export carries
+"published" in its file name (`btc-powerlaw-year-end_published.csv`,
+`btc-refraction-year-end_published_2026-11-24.csv`) instead of the fit date. If the server does not send the
+published block (an older server), the Published option is disabled and the page stays Live.
+
+- **Live refit** (the default) is everything described in the rest of this README: each model fitted to the
+  stored data at every refit. It never reads the published constants.
+- **Published** shows fixed constants instead. They are frozen as of this release: they do not move when the
+  app refits or as daily closes arrive, and change only with an app update.
+
+**Published Refraction.** Plan C's coefficients as published with his tables for the daily close of 24 Nov
+2026 (5,974 Coin Metrics daily closes, 2010-07-18 to 2026-11-24): `b0 = -29.445`, `b1 = 5.722`, `c = 0.1968`,
+with `alpha = 5/4`, the model-definition constant the engine also uses. He does not publish where each
+percentile line sits, so the nine line offsets are back-solved by this app from his published tables for the
+closes of 24 and 25 Nov 2026 - they are implied by his tables, not published by him. In order of the lines
+0.1 / 1 / 5 / 15 / 25 / 50 / 75 / 95 / 99.9 % they are `-0.088311`, `-0.05669`, `0` (the 5% line is the
+anchor), `0.1141`, `0.213687`, `0.530684`, `0.966844`, `1.441771`, `1.783144`. The 1% and 15% values are each
+taken from a single cell of the 24 Nov table; the other seven are solved with the coefficients pinned at the
+rounded values above.
+
+**Published power law.** Giovanni Santostasi's fixed trend formula, `price = 1.0117e-17 x (days since
+2009-01-03)^5.82`, i.e. `n = 5.82` and `a = log10(1.0117e-17)` in this app's convention `log10(price) = a +
+n * log10(t)`. **These constants are the commonly quoted form of the formula, taken from secondary sources;
+they were not confirmed on the author's own page.** It is a trend only. The power-law view keeps the price
+line, the trend line, the halving markers and the projection, and the year-end table becomes Year | Actual
+close | Trend.
+
+**What is unavailable in Published power-law mode.** No percentile lines are drawn and the band controls
+("More bands" and the band toggles) are disabled, because no bands are published with the formula and the
+app does not borrow bands from its own refit. The readouts that need a fit or bands show a dash with a
+"not published" note instead of a number: the current percentile, `R²` and the residual `sigma`. Fair value, deviation and the
+exponent and scale constant shown are those of the published formula. The fit checks (n in [5,7], R² healthy,
+above floor) test the live refit, so they are hidden while published values are shown.
+
+**How Published Refraction differs from Live.** Live refits `b0`, `b1`, `c` and the nine offsets from the
+stored data on every refit; Published is frozen at the 24 Nov 2026 coefficients and the back-solved offsets.
+A Published percentile is read from only the nine published lines and is therefore estimated, linearly in
+offset between them, and is marked with "≈". The "fit is N days behind" chip does not appear in Published
+mode, since a published set is not refit.
+
+**Measured accuracy.** `src/published.ts` and its test (`src/published.test.ts`) check that the published
+Refraction set, evaluated through the engine's own evaluators, reproduces the author's published 25 Nov 2026
+table (28 cells) to within **0.07%** at the heights used by the golden fixture (the test asserts a relative
+error of at most 7e-4; the comment in `src/published.ts` puts the worst cell at 0.06%). With the block
+heights re-solved alongside the pinned coefficients every cell is within 0.01% (asserted at 1e-4), and the
+single-cell 1% and 15% offsets reproduce their 24 Nov cells to within 0.07%. That is agreement with his
+tables for these two closes, not a statement about how his model will behave later.
 
 ## Data sources
 
@@ -389,6 +449,7 @@ dashboard can flag exactly what didn't take.
 | Projection end year | `projectionEndYear` | `BPL_PROJECTION_END_YEAR` | `2045` (range 2030-2055) |
 | Band mode | `bandMode` | `BPL_BAND_MODE` | `pointInTime` (or `fullSample`, `quantileRegression`) |
 | Model | `model` | `BPL_MODEL` | `powerLaw` (or `refraction`) |
+| Values | `fitSource` | `BPL_FIT_SOURCE` | `live` (or `published`) |
 | Source mode | `sourceMode` | `BPL_SOURCE_MODE` | `auto` (or `manual`) |
 | Enabled sources (manual mode only) | `enabledSources.<name>` | - | all `true`, including the two added in v0.2.0, `enabledSources.coinmetrics` and `enabledSources.blockstream` |
 | My holdings mode (year-end table) | `holdings.enabled` | - (dashboard only, see note) | `false` |
@@ -411,6 +472,16 @@ every time. An older `settings.json` without `model` or without the two new sour
 `model` defaulting to `powerLaw` and, outside manual mode, the new sources to `true`. **Band mode** applies to the power-law model
 only. No new "must stay enabled" rule was added for the new sources: if no height source is enabled or
 reachable, the Refraction model is simply unavailable and the power-law side is unaffected.
+
+`fitSource` chooses whether the dashboard shows the app's own refit (`live`) or the models' published
+constants (`published`); like `model` it is a display choice and never triggers a refit, and an invalid value
+is rejected field-by-field like the others. An older `settings.json` without it loads unchanged as `live`. A
+`PUT /api/settings` that changes only `model` and/or `fitSource` does not add a "settings updated" entry to the
+activity feed. The published constants themselves are not configurable. Over the API, `/api/model` gains a
+static `published` block (`powerLaw` and `refraction` sets with their `source`, `asOf` and `note`) and
+`/api/status` gains an optional `published` block (the published sets evaluated now: the power-law fair value
+and deviation, and, when a block height is known, the Refraction lines, deviation and an approximate
+percentile); both are additive, so nothing existing changes shape.
 
 `BPL_HTTP_PORT` (default `3013`) and `BPL_DATA_DIR` (default `/data`) are process-level env vars, read at
 startup only - they're not part of `settings.json` and aren't editable from the dashboard.
@@ -477,6 +548,14 @@ this app tries to surface these caveats rather than bury them:
   month or more of closes below the 0.1th-percentile line, or a fall far below it. The milestones card shows
   two chips built on the first condition (spot above the floor, and fewer than 30 consecutive closes
   below it), but a model that has not yet failed is not a model that has been shown right.
+- **Published values: the Refraction offsets are inferred, not published.** The author publishes the
+  coefficients but not where each percentile line sits; the nine offsets in Published mode are back-solved
+  from his tables for two closes and reproduce them to within 0.07% (see above), not exactly. A percentile
+  read between the nine lines is an estimate. The set is a snapshot of one day (24 Nov 2026) and does not
+  update with the chain.
+- **Published values: the power-law constants are unverified at the source.** `1.0117e-17` and `5.82` are the
+  commonly quoted form of Santostasi's formula, taken from secondary sources and not confirmed on the author's
+  own page, and the formula is a trend only: no bands, so no percentile, `R²` or `sigma` in that mode.
 - **This is not financial advice.** This app computes a curve fit against historical data and shows you
   where the current price sits relative to it. It does not know anything about the future. Deviation
   above or below trend has, historically, mean-reverted over some horizons and not others; past behavior
