@@ -34,6 +34,8 @@ import {
 } from "./refraction.js";
 import { HISTORY_FIXTURE } from "./fixtures/history.js";
 import { heightsFromSnapshot } from "./fixtures/heights.js";
+import { PUBLISHED_POWER_LAW, publishedModelBlock, publishedRefractionFit } from "./published.js";
+import { t as tDaysOf, trendUsdAt } from "./model.js";
 
 // ---------------------------------------------------------------------------
 // Shared real inputs: fixture closes joined to the snapshot's true heights.
@@ -254,10 +256,27 @@ const PL_MODEL = {
 };
 const PRICE_ROWS: Array<[string, number, number]> = SAMPLE.map((o) => [o.date, o.usd, 0] as [string, number, number]);
 
+// v0.3.0: what a current server adds — the static published sets on /api/model and
+// those sets evaluated "now" on /api/status (same clock, height and spot as above).
+const PUB_BLOCK = publishedModelBlock();
+const PUB_FIT = publishedRefractionFit();
+const PUB_PL_FAIR = trendUsdAt(PUBLISHED_POWER_LAW.a, PUBLISHED_POWER_LAW.n, tDaysOf("2026-11-27"));
+const STATUS_PUB = {
+  powerLaw: { fairValueNow: PUB_PL_FAIR, deviationPct: (SPOT - PUB_PL_FAIR) / PUB_PL_FAIR * 100 },
+  refraction: {
+    heightNow: NOW_H, heightIsLive: true,
+    fairValueNow: linePriceAt(PUB_FIT, 50, NOW_H), floorNow: linePriceAt(PUB_FIT, 0.1, NOW_H),
+    anchorNow: linePriceAt(PUB_FIT, 5, NOW_H), topNow: linePriceAt(PUB_FIT, 99.9, NOW_H),
+    deviationPct: (SPOT / linePriceAt(PUB_FIT, 50, NOW_H) - 1) * 100, percentile: percentileOf(PUB_FIT, NOW_H, SPOT),
+  },
+};
+
 type Reply = { status: number; body: unknown };
 interface BootOpts {
   model?: string; refraction?: boolean; heights?: boolean | Array<"ok" | "404" | "fail">; statusRf?: boolean | Record<string, unknown>;
   gatePuts?: boolean; events?: unknown[]; jobRunning?: boolean;
+  /** v0.3.0: settings.fitSource; whether the server sends the published blocks (default yes). */
+  fitSource?: string; published?: boolean; failPuts?: boolean;
 }
 interface Boot {
   el(id: string): FakeEl; puts: unknown[]; app: Record<string, unknown>; settings: Record<string, unknown>;
@@ -270,14 +289,16 @@ async function boot(opts: BootOpts): Promise<Boot> {
   const settings: Record<string, unknown> = {
     refitIntervalHours: 12, spotPollMinutes: 5, projectionEndYear: 2045, bandMode: "fullSample",
     model: opts.model ?? "refraction", sourceMode: "auto", enabledSources: {}, holdings: { enabled: false, globalBtc: 0, perYear: {} },
+    fitSource: opts.fitSource ?? "live",
   };
-  const model = { ...PL_MODEL, ...(opts.refraction === false ? {} : { refraction: RF_RECORD }) };
+  const model = { ...PL_MODEL, ...(opts.refraction === false ? {} : { refraction: RF_RECORD }), ...(opts.published === false ? {} : { published: PUB_BLOCK }) };
   const statusRf = typeof opts.statusRf === "object" ? { ...STATUS_RF, ...opts.statusRf } : STATUS_RF;
   const status = {
     version: "0.2.0", initialSyncDone: true, spot: { usd: SPOT, at: new Date(NOW_MS).toISOString(), stale: false, quorum: 3 },
     model: { fittedAt: PL_MODEL.fittedAt, a: PL_MODEL.a, n: PL_MODEL.n, A: 1e-16, r2: 0.96, sigma: 0.3, points: 5806 },
     fairValueNow: 150000, deviationPct: -58, currentQuantile: 9.7, nextRefitAt: null, refitIntervalHours: 12, sources: [],
     ...(opts.statusRf === false || opts.refraction === false ? {} : { refraction: statusRf }),
+    ...(opts.published === false ? {} : { published: STATUS_PUB }),
   };
   const puts: unknown[] = [];
   const requests: string[] = [];
@@ -290,7 +311,10 @@ async function boot(opts: BootOpts): Promise<Boot> {
     if (init && init.method === "PUT" && path === "/api/settings") {
       const patch = JSON.parse(init.body || "{}") as Record<string, unknown>;
       puts.push(patch);
-      const answer = (): Promise<unknown> => { Object.assign(settings, patch); return reply({ status: 200, body: { ok: true, data: { ...settings } } }); };
+      const answer = (): Promise<unknown> => {
+        if (opts.failPuts) return reply({ status: 400, body: { ok: false, error: "invalid settings" } });
+        Object.assign(settings, patch); return reply({ status: 200, body: { ok: true, data: { ...settings } } });
+      };
       if (!opts.gatePuts) return answer();
       return new Promise((resolve) => { gates.push(() => { resolve(answer()); }); });
     }
@@ -548,7 +572,7 @@ type RfHelpers = {
   modelCells: (rfx: unknown, ms: number, scale: number) => string;
   tintClass: (rfx: unknown, y: number, nowY: number, close: unknown, ms: number) => string;
   falsifiability: (f: unknown, hm: unknown, series: unknown, now: unknown, spot: number | null, nowRef?: unknown) => { aboveFloor: boolean | null; noMonthBelow: boolean | null; runBelow: number | null };
-  csvFileName: (isRf: boolean, m: unknown) => string;
+  csvFileName: (isRf: boolean, m: unknown, pub?: { asOf: string | null }) => string;
 };
 async function helpers(): Promise<{ rf: RfHelpers; plCsv: (m: unknown, s: unknown, h: unknown, y: number) => string; rfx: unknown; hm: unknown }> {
   const b = await boot({ model: "powerLaw" });
@@ -771,4 +795,299 @@ test("U11: one ladder list — chips, chart colours and the engine ladder all co
     assert.ok(!APP_JS.includes(dead) && !CHART_JS.includes(dead), "dead name still present: " + dead);
   }
   assert.ok(!APP_JS.includes('var RF_LINE_KEYS = ["r01"'), "RF_LINE_KEYS must be derived");
+});
+
+// ===========================================================================
+//  v0.3.0 — Values: Live refit | Published
+// ===========================================================================
+
+const valuesOf = (b: Boot): string => (b.app.values as () => string)();
+// the app evaluates log10 as Math.log / Math.LN10 (its v0.1.x trend helper), so mirror that exactly
+const pubPlUsd = (ms: number): number => Math.pow(10, PUBLISHED_POWER_LAW.a + PUBLISHED_POWER_LAW.n * (Math.log(Math.max(1, Math.floor((ms - Date.UTC(2009, 0, 3)) / 86400000))) / Math.LN10));
+// every text the page shows in the nine tiles, the corner note and the cards
+const READOUT_IDS = ["ro_fairValue", "ro_deviation", "ro_quantile", "ro_n", "ro_n_sub", "ro_A", "ro_A_sub", "ro_r2", "ro_r2_sub", "ro_sigma", "ro_days", "ro_days_sub"];
+function pageSnapshot(b: Boot): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const id of READOUT_IDS.concat(["bandModeNote", "ms_2030", "ms_2035", "ms_2040", "ms_2045", "ms_1m", "ms_1m_sub", "rfStaleChip"])) out[id] = b.el(id).textContent;
+  for (const id of ["falsifiability", "yearTableRows", "pctTableRows", "pctTableStats"]) out[id + ".html"] = b.el(id).innerHTML;
+  for (const id of ["ytHeadPrice", "ytHeadHoldings", "ytHeadRfPrice", "ytHeadRfHoldings", "pctTableCard", "plLegendMain", "rfLegendMain"]) out[id + ".display"] = b.el(id).style.display ?? "";
+  for (const id of ["lg_p025", "lg_p165", "lg_p835", "lg_p975", "lg_p0001"]) out[id + ".disabled"] = String(b.el(id).disabled);
+  return out;
+}
+
+test("Values: all four combinations settle in the requested mode without throwing", async () => {
+  const seen: unknown[] = [];
+  const onRej = (e: unknown): void => { seen.push(e); };
+  process.on("unhandledRejection", onRej);
+  try {
+    for (const model of ["powerLaw", "refraction"]) {
+      for (const fitSource of ["live", "published"]) {
+        const b = await boot({ model, fitSource });
+        assert.equal(modeOf(b), model, model + "/" + fitSource);
+        assert.equal(valuesOf(b), fitSource, model + "/" + fitSource);
+        assert.equal(b.el("values_published").disabled, false);
+        assert.equal(b.el("values_" + fitSource).getAttribute("aria-pressed"), "true");
+        assert.equal(b.el("pubChip").style.display, fitSource === "published" ? "" : "none");
+        assert.equal(b.el("ro_fairValue").textContent.startsWith("$"), true, "fair value rendered");
+      }
+    }
+  } finally {
+    process.off("unhandledRejection", onRej);
+  }
+  assert.deepEqual(seen, [], "an async path threw");
+});
+
+test("Values: Live renders exactly as without the feature (published block present or not, and after a round trip)", async () => {
+  for (const model of ["powerLaw", "refraction"]) {
+    const without = pageSnapshot(await boot({ model, published: false }));
+    const withBlock = await boot({ model });
+    assert.deepEqual(pageSnapshot(withBlock), without, model + ": a published block changed the Live page");
+    // switch to Published and back: the page returns to the identical Live render
+    click(withBlock, "values_published"); await withBlock.flush();
+    assert.equal(valuesOf(withBlock), "published");
+    assert.notDeepEqual(pageSnapshot(withBlock), without, model + ": Published should differ");
+    click(withBlock, "values_live"); await withBlock.flush();
+    assert.equal(valuesOf(withBlock), "live");
+    assert.deepEqual(pageSnapshot(withBlock), without, model + ": the Live page after a Published round trip differs");
+    assert.deepEqual(withBlock.puts, [{ fitSource: "published" }, { fitSource: "live" }]);
+  }
+});
+
+test("Published power law: only the published trend's numbers, every fit-only tile dashed and explained", async () => {
+  const b = await boot({ model: "powerLaw", fitSource: "published" });
+  assert.equal(b.el("ro_fairValue").textContent, usd(PUB_PL_FAIR));
+  assert.equal(b.el("ro_deviation").textContent, (STATUS_PUB.powerLaw.deviationPct >= 0 ? "+" : "") + STATUS_PUB.powerLaw.deviationPct.toFixed(1) + "%");
+  assert.equal(b.el("ro_n").textContent, "5.82");
+  assert.equal(b.el("ro_n_sub").textContent, "published — fixed");
+  assert.equal(b.el("ro_A").textContent, "10^" + PUBLISHED_POWER_LAW.a.toFixed(3));
+  for (const id of ["ro_quantile", "ro_r2", "ro_sigma"]) assert.equal(b.el(id).textContent, "—", id);
+  assert.equal(b.el("ro_r2_sub").textContent, "not published");
+  assert.equal(b.el("ro_sigma_sub").textContent, "not published");
+  assert.equal(b.el("ro_quantile_sub").textContent, "no published bands");
+  // no live-fitted number anywhere in the tiles (live: n 5.62, a -16.27, r2 0.96, sigma 0.3, fair $150000, quantile 9.7)
+  const tiles = READOUT_IDS.map((id) => b.el(id).textContent).join(" | ");
+  for (const live of ["5.62", "-16.270", "0.9600", "0.3000", "$150000", "9.7%", "-58"]) assert.ok(!tiles.includes(live), "live value " + live + " leaked: " + tiles);
+  assert.equal(b.el("bandModeNote").textContent, "Power law · published trend (Santostasi) — bands are not published");
+  // milestones from the published trend; the fit checks hidden with a note
+  for (const y of [2030, 2035, 2040, 2045]) assert.equal(b.el("ms_" + y).textContent, usd(pubPlUsd(Date.UTC(y, 0, 1))), "Jan 1 " + y);
+  const tc = (usdLevel: number): string => new Date(Date.UTC(2009, 0, 3) + Math.round(Math.pow(10, (Math.log10(usdLevel) - PUBLISHED_POWER_LAW.a) / PUBLISHED_POWER_LAW.n)) * 86400000).toISOString().slice(0, 10);
+  assert.equal(b.el("ms_1m").textContent, tc(1e6));
+  assert.equal(b.el("ms_1m_sub").textContent, "$100k " + tc(1e5));
+  const f = b.el("falsifiability").innerHTML;
+  assert.ok(f.includes("pub-note") && !f.includes("fchip"), "fit checks should be replaced by the note: " + f);
+  // bands: chips, fill and the expander are disabled with the reason; the note shows
+  for (const k of ["p025", "p165", "p835", "p975", "p0001", "p50"]) {
+    assert.equal(b.el("lg_" + k).disabled, true, k);
+    assert.match(b.el("lg_" + k).title, /^Not published/);
+  }
+  assert.equal(b.el("tgBands").disabled, true);
+  assert.equal(b.el("moreBandsToggle").disabled, true);
+  assert.equal(b.el("pubBandsNote").style.display, "");
+  // year-end table: Year | Actual close | Trend, tinted against the published trend
+  assert.equal(b.el("ytHeadPubPrice").style.display, "");
+  for (const id of ["ytHeadPrice", "ytHeadHoldings", "ytHeadRfPrice", "ytHeadRfHoldings", "ytHeadPubHoldings"]) assert.equal(b.el(id).style.display, "none", id);
+  const rows = b.el("yearTableRows").innerHTML.split("</tr>").filter((r) => r.includes("<td"));
+  assert.equal(rows.length, 2045 - 2010 + 1);
+  const r2030 = rows.find((r) => r.includes("<td>2030</td>")) as string;
+  assert.equal((r2030.match(/<td/g) || []).length, 3, "three columns");
+  assert.ok(r2030.includes(usd(pubPlUsd(Date.UTC(2030, 11, 31)))), r2030);
+  const r2020 = rows.find((r) => r.includes("<td>2020</td>")) as string;
+  const close2020 = PRICE_ROWS.filter((p) => p[0].startsWith("2020")).pop() as [string, number, number];
+  assert.ok(r2020.includes(close2020[1] >= pubPlUsd(Date.UTC(2020, 11, 31)) ? "yt-hi" : "yt-lo"), "tint vs the published trend: " + r2020);
+  // the "My holdings" mode works on the same columns
+  const h = await boot({ model: "powerLaw", fitSource: "published" });
+  click(h, "ytMode_holdings"); await h.flush();
+  assert.equal(h.el("ytHeadPubHoldings").style.display, "");
+  const hr = h.el("yearTableRows").innerHTML.split("</tr>").find((r) => r.includes("<td>2030</td>")) as string;
+  assert.equal((hr.match(/<td/g) || []).length, 4, "Year | BTC | Actual value | Trend");
+});
+
+test("Published power law: the explainer and the help popovers describe the published set", async () => {
+  const b = await boot({ model: "powerLaw", fitSource: "published" });
+  const help = b.app.help as (k: string) => string | string[];
+  const vh = (help("valuesSwitch") as string[]).join(" ");
+  assert.ok(vh.includes("1.0117e-17") && vh.includes("^5.82"), "the formula is built from the served block: " + vh);
+  assert.ok(vh.includes("24 Nov 2026") && vh.includes("b1 = 5.722") && vh.includes("c = 0.1968"), vh);
+  assert.ok(/secondary sources/.test(vh) && /infers/.test(vh) && /neither is financial advice/.test(vh), vh);
+  assert.match(String(help("quantile")), /^Not available with published values/);
+  assert.match(String(help("exponentN")), /published exponent/);
+  // the shell carries the published explainer wording on the paragraphs it replaces
+  const pubParas = DASHBOARD_HTML.match(/<p data-pub="[^"]+">/g) || [];
+  assert.equal(pubParas.length, 3, "two power-law paragraphs and one Refraction paragraph");
+  assert.ok(DASHBOARD_HTML.includes("Giovanni Santostasi") && DASHBOARD_HTML.includes("inferred from his tables"));
+  // the client strings keep no copy of the published coefficients
+  for (const n of ["1.0117", "5.82", "5.722", "0.1968", "-29.445", "1.783144"]) {
+    assert.ok(!APP_JS.includes(n) && !CHART_JS.includes(n) && !DASHBOARD_HTML.replace(APP_JS, "").replace(CHART_JS, "").includes(n), "client carries " + n);
+  }
+  const bt = String.fromCharCode(96);
+  assert.ok(!APP_JS.includes(bt) && !APP_JS.includes("$" + "{") && !DASHBOARD_HTML.includes(bt), "backtick or dollar-brace leaked");
+});
+
+test("Published Refraction: the page runs on the published set; Today equals /api/status.published.refraction", async () => {
+  const b = await boot({ model: "refraction", fitSource: "published" });
+  const P = STATUS_PUB.refraction;
+  assert.equal(b.el("ro_fairValue").textContent, usd(P.fairValueNow));
+  assert.equal(b.el("ro_n").textContent, usd(P.floorNow), "floor now");
+  assert.equal(b.el("ro_sigma").textContent, usd(P.topNow), "top now");
+  assert.equal(b.el("ro_quantile").textContent, "≈" + P.percentile.toFixed(1) + "%", "grid percentile, marked ≈");
+  assert.equal(b.el("ro_A").textContent, "5.722");
+  assert.equal(b.el("ro_r2").textContent, "0.1968");
+  assert.equal(b.el("ro_A_sub").textContent, "published, 24 Nov 2026 — not refit");
+  assert.equal(b.el("ro_r2_sub").textContent, "published, 24 Nov 2026 — not refit");
+  assert.equal(b.el("ro_days").textContent, NOW_H.toLocaleString("en-US"), "heights still come from the status block");
+  assert.equal(b.el("bandModeNote").textContent, "Refraction · published values (Plan C, 24 Nov 2026)");
+  // the staleness chip and "fit through" wording do not apply (staleDays is 139 here)
+  assert.equal(b.el("rfStaleChip").style.display, "none");
+  assert.equal(b.el("pubChip").style.display, "");
+  assert.equal(b.el("pubChip").textContent, "");  // static text lives in the shell
+  assert.ok(DASHBOARD_HTML.includes('id="pubChip" role="status" style="display:none"'));
+  assert.ok(DASHBOARD_HTML.includes("published values &mdash; not refit"));
+  const tiles = READOUT_IDS.map((id) => b.el(id).textContent).join(" | ");
+  assert.ok(!tiles.includes("fit through") && !tiles.includes(FIT.b1.toFixed(3)) && !tiles.includes(usd(STATUS_RF.fairValueNow)), tiles);
+  // percentile table: Today = the published status block, horizons = the published set
+  const rows = b.el("pctTableRows").innerHTML.split("</tr>").filter((r) => r.includes("<td"));
+  assert.equal(rows.length, 9);
+  const cells = (r: string): string[] => [...r.matchAll(/<span class="usd-abbr">([^<]*)<\/span>/g)].map((m) => m[1] as string);
+  const today: Record<number, number> = { 0: P.topNow, 3: P.fairValueNow, 6: P.anchorNow, 8: P.floorNow };
+  for (const [i, v] of Object.entries(today)) assert.equal(cells(rows[Number(i)] as string)[0], usd(v), "Today row " + i);
+  const pcts = [99.9, 95, 75, 50, 25, 15, 5, 1, 0.1];
+  const hz = [NOW_H, NOW_H + 144 * 365, NOW_H + 144 * (3 * 365 + 1), NOW_H + 144 * (5 * 365 + 1)];
+  rows.forEach((r, i) => hz.forEach((h, k) => assert.equal(cells(r)[k], usd(linePriceAt(PUB_FIT, pcts[i] as number, h)), "cell " + pcts[i] + "/" + k)));
+  // last daily close: the last stored close, its percentile from the published grid (≈), no age suffix
+  const stats = b.el("pctTableStats").innerHTML;
+  const last = PRICE_ROWS[PRICE_ROWS.length - 1] as [string, number, number];
+  const lastH = H_BY_DATE.get(last[0]) as number;
+  assert.ok(stats.includes(last[0] + " · block"), stats);
+  assert.ok(stats.includes(">≈" + percentileOf(PUB_FIT, lastH, last[1]).toFixed(1) + "%<"), stats);
+  assert.ok(!stats.includes("days old"), stats);
+  // year-end cells, milestones and chips from the published set
+  const r2030 = b.el("yearTableRows").innerHTML.split("</tr>").find((r) => r.includes("<td>2030</td>")) as string;
+  const d2030 = Math.round((Date.UTC(2030, 11, 31) - Date.UTC(2026, 10, 27)) / 86400000);
+  assert.ok(r2030.includes(usd(linePriceAt(PUB_FIT, 50, NOW_H + 144 * d2030))), r2030);
+  for (const y of [2030, 2045]) {
+    const days = Math.round((Date.UTC(y, 0, 1) - Date.UTC(2026, 10, 27)) / 86400000);
+    assert.equal(b.el("ms_" + y).textContent, usd(linePriceAt(PUB_FIT, 50, NOW_H + 144 * days)), "Jan 1 " + y);
+  }
+  assert.ok(b.el("falsifiability").innerHTML.includes("above the 0.1% floor"));
+  assert.equal(b.el("ytHeadRfPrice").style.display, "");
+});
+
+test("CSV in Published mode: names carry 'published' (and the set's date); headers restricted to what exists", async () => {
+  const { rf, plCsv, hm } = await helpers();
+  assert.equal(rf.csvFileName(false, { fittedAt: "2026-07-12T09:30:00.000Z" }, { asOf: null }), "btc-powerlaw-year-end_published.csv");
+  assert.equal(rf.csvFileName(true, { fittedAt: "2026-07-12T09:30:00.000Z" }, { asOf: "2026-11-24" }), "btc-refraction-year-end_published_2026-11-24.csv");
+  // live names unchanged
+  assert.equal(rf.csvFileName(true, { fittedAt: "2026-07-12T09:30:00.000Z" }), "btc-refraction-year-end_2026-07-12.csv");
+  // the power-law builder on the published payload: Year, Actual close, Trend
+  const pubPayload = { a: PUBLISHED_POWER_LAW.a, n: PUBLISHED_POWER_LAW.n, bandMode: "published", bandOffsets: {} };
+  const lines = plCsv(pubPayload, PRICE_ROWS, NO_HOLD, 2045).slice(1).split("\r\n");
+  assert.equal(lines[0], "Year,Actual close,Trend");
+  assert.equal((lines.find((l) => l.startsWith("2030,")) as string).split(",")[2], pubPlUsd(Date.UTC(2030, 11, 31)).toFixed(2));
+  assert.equal(plCsv(pubPayload, PRICE_ROWS, HOLD_2, 2045).slice(1).split("\r\n")[0], "Year,BTC held,Actual value,Trend value");
+  // the Refraction builder on the published set: the live header, published values
+  const RFc = loadRF();
+  const csv = rf.buildYearEndCsv({ fit: RFc.readFit(PUB_BLOCK.refraction), hm, now: NOW_REF }, PRICE_ROWS, NO_HOLD, 2045).slice(1).split("\r\n");
+  assert.equal(csv[0], "Year,Actual close,Block height,Height estimated,0.1%,1%,5%,15%,25%,50%,75%,95%,99.9%");
+  const r2020 = (csv.find((l) => l.startsWith("2020,")) as string).split(",");
+  assert.equal(r2020[9], linePriceAt(PUB_FIT, 50, H_BY_DATE.get("2020-12-31") as number).toFixed(2));
+});
+
+test("Values without a published block (older server): the pill is disabled and the page stays Live", async () => {
+  for (const model of ["powerLaw", "refraction"]) {
+    const b = await boot({ model, fitSource: "published", published: false });
+    assert.equal(valuesOf(b), "live");
+    const pill = b.el("values_published");
+    assert.equal(pill.disabled, true);
+    assert.match(pill.title, /does not provide published values/);
+    assert.equal(b.el("values_live").getAttribute("aria-pressed"), "true");
+    assert.equal(b.el("pubChip").style.display, "none");
+    assert.match(b.el("err_fitSource").textContent, /not available/);
+    // the Live page, exactly
+    assert.deepEqual(pageSnapshot(b), pageSnapshot(await boot({ model, published: false })));
+    const help = (b.app.help as (k: string) => string[])("valuesSwitch");
+    assert.match(help[help.length - 1] as string, /^Published: Not available/);
+  }
+});
+
+test("Values switch: serialised like the model switch, reverts on a refused PUT, and never undoes the other switch", async () => {
+  const b = await boot({ model: "powerLaw", gatePuts: true });
+  click(b, "values_published"); await b.flush();
+  assert.equal(valuesOf(b), "published", "optimistic switch");
+  click(b, "values_live"); click(b, "values_published"); click(b, "values_live");
+  await b.flush();
+  assert.deepEqual(b.puts, [{ fitSource: "published" }], "only one PUT in flight");
+  assert.equal(valuesOf(b), "live");
+  b.release(0); await b.flush();
+  assert.equal(valuesOf(b), "live", "a stale reply must not flip the page back");
+  assert.deepEqual(b.puts, [{ fitSource: "published" }, { fitSource: "live" }]);
+  b.release(1); await b.flush();
+  assert.equal(b.settings.fitSource, "live");
+  // a model switch answered while a values switch is pending keeps the pending value
+  click(b, "values_published"); await b.flush();
+  click(b, "model_refraction"); await b.flush();
+  assert.deepEqual(b.puts.slice(2), [{ fitSource: "published" }, { model: "refraction" }]);
+  b.release(3); await b.flush();                  // the model reply carries fitSource "live"
+  assert.equal(valuesOf(b), "published", "the model reply undid the pending values switch");
+  assert.equal(modeOf(b), "refraction");
+  b.release(2); await b.flush();
+  assert.equal(valuesOf(b), "published");
+  assert.deepEqual(b.settings, { ...b.settings, model: "refraction", fitSource: "published" });
+  // a refused PUT reverts the pill and the select
+  const r = await boot({ model: "powerLaw", failPuts: true });
+  click(r, "values_published"); await r.flush();
+  assert.equal(valuesOf(r), "live");
+  assert.equal(r.el("cfg_fitSource").value, "live");
+});
+
+test("Settings: the Values select is filled, sent only when changed, and validated", async () => {
+  const b = await boot({ model: "powerLaw", fitSource: "published" });
+  assert.equal(b.el("cfg_fitSource").value, "published");
+  assert.ok(DASHBOARD_HTML.includes('<select id="cfg_fitSource">') && DASHBOARD_HTML.includes('data-help="fitSource"') && DASHBOARD_HTML.includes('id="err_fitSource"'));
+  // the select sits next to the Model select; the pills directly after the Model pills
+  assert.ok(DASHBOARD_HTML.indexOf('id="cfg_fitSource"') > DASHBOARD_HTML.indexOf('id="cfg_model"'));
+  const ctl = DASHBOARD_HTML.indexOf('id="valuesCtl"');
+  assert.ok(ctl > DASHBOARD_HTML.indexOf('id="modelCtl"') && ctl < DASHBOARD_HTML.indexOf('id="xMode_date"'));
+  assert.ok(DASHBOARD_HTML.includes('<button class="seg" id="values_published" type="button" aria-pressed="false" disabled'));
+});
+
+// ---- the chart: Published feeds the same drawing paths a different payload ----
+
+const PUB_PL_PAYLOAD = { ...PL_MODEL, a: PUBLISHED_POWER_LAW.a, n: PUBLISHED_POWER_LAW.n, bandMode: "published", bandOffsets: {}, refraction: PUB_BLOCK.refraction, published: true };
+function paintWith(payload: unknown, setup: (c: Record<string, (x: unknown) => void>) => void): Array<{ k: string; n: string; v: unknown }> {
+  return paintChart((c) => { c.setModel!(payload); setup(c); });
+}
+
+test("chart: Published power law draws the trend and no band line, fill or guide", () => {
+  const seq = paintWith(PUB_PL_PAYLOAD, (c) => { c.setHeights!(HEIGHTS_API); c.setPrefs!({ bandFill: true, bands: ALL_PL }); });
+  assert.equal(strokesIn(seq, PL_BAND_COLORS), 0, "no band lines even with every chip and the fill on");
+  assert.equal(seq.filter((e) => e.k === "call" && e.n === "fill").length, 0, "no band fill");
+  assert.ok(strokesIn(seq, ["#ECECEC"]) >= 1, "the trend is drawn");
+  // the trend polyline is the published formula
+  const live = paintChart((c) => { c.setHeights!(HEIGHTS_API); });
+  assert.notDeepEqual(seq, live);
+});
+
+const ALL_PL: Record<string, boolean> = {};
+for (const k of ["p0001", "p005", "p025", "p10", "p165", "p25", "p50", "p75", "p835", "p90", "p975", "p995", "p9999"]) ALL_PL[k] = true;
+
+test("chart: Published Refraction draws the nine-point set like the live ladder; Live frames are untouched by a Published round trip", () => {
+  const all: Record<string, boolean> = {};
+  for (const L of loadRF().LINES) all[L.key] = true;
+  const seq = paintWith(PUB_PL_PAYLOAD, (c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setPrefs!({ rfLines: all }); c.setMode!("refraction"); });
+  assert.equal(strokesIn(seq, RF_COLORS), 9);
+  assert.equal(seq.filter((e) => e.k === "call" && e.n === "fill").length, 5);
+  // Live draw calls with and without the Published path exercised first
+  for (const [name, setup] of [
+    ["pl", (c: Record<string, (x: unknown) => void>) => { c.setHeights!(HEIGHTS_API); }],
+    ["rf", (c: Record<string, (x: unknown) => void>) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); }],
+  ] as const) {
+    const plain = JSON.stringify(paintChart(setup));
+    const roundTrip = JSON.stringify(paintChart((c) => { c.setModel!(PUB_PL_PAYLOAD); c.redraw!(undefined); c.setModel!({ ...PL_MODEL, refraction: RF_RECORD }); setup(c); }));
+    assert.ok(plain.length > 10000);
+    assert.equal(roundTrip, plain, name + ": Live frame differs after a Published round trip");
+  }
+});
+
+test("chart: the tooltip shows no quantile for the published trend (no bands to rank against)", () => {
+  assert.ok(CHART_JS.includes('if (typeof xs[k] !== "number" || !isFinite(xs[k])) return NaN;'));
 });

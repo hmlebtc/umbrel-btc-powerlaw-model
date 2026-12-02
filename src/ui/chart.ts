@@ -1094,6 +1094,9 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   function residualQuantile(resid) {
     var o = model.off;
     var xs = [o.p025, o.p165, o.p835, o.p975];
+    // (v0.3.0) a payload without the four anchors (the published power law: a trend
+    // with no bands) has no quantile; every fitted record carries all four
+    for (var k = 0; k < 4; k++) if (typeof xs[k] !== "number" || !isFinite(xs[k])) return NaN;
     var qs = [2.5, 16.5, 83.5, 97.5];
     if (resid <= xs[0]) {
       var f0 = xs[0] - (xs[1] - xs[0]);

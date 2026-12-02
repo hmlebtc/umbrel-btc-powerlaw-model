@@ -19,6 +19,9 @@ import { createApiServer, type AppContext } from './server.js';
 import { defaultSettings, SettingsStore } from './settings.js';
 import { createMockSources, SourceRegistry, type PriceSource } from './sources/types.js';
 import { SpotAggregator } from './spot.js';
+import { PUBLISHED_POWER_LAW, PUBLISHED_REFRACTION, publishedRefractionFit } from './published.js';
+import { linePriceAt, percentileOf } from './refraction.js';
+import { t as tDaysOf, trendUsdAt } from './model.js';
 
 function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -893,6 +896,105 @@ test('PUT /api/settings: a model-only change is quiet; other changes (alone or w
       assert.equal(count(), 3);
       await putJSON(baseUrl, '/api/settings', { model: 'refraction' }); // model unchanged too: a no-op
       assert.equal(count(), 4);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// v0.3.0: the published blocks and the fitSource setting.
+// ---------------------------------------------------------------------------
+
+test('/api/model.published: the static published sets; existing keys untouched', async () => {
+  const { ctx, cleanup } = buildCtx();
+  try {
+    await runRefit(ctx);
+    await withServer(ctx, async (baseUrl) => {
+      const model = (await getJSON(baseUrl, '/api/model')).body.data;
+      for (const k of ['a', 'n', 'r2', 'sigma', 'bandMode', 'bandOffsets', 'sample', 'projection', 'falsifiability', 'milestones', 'history', 'refraction']) {
+        assert.ok(k in model, `existing /api/model key ${k} lost`);
+      }
+      const pub = model.published;
+      assert.deepEqual(Object.keys(pub).sort(), ['powerLaw', 'refraction']);
+      assert.deepEqual(Object.keys(pub.powerLaw).sort(), ['a', 'asOf', 'n', 'note', 'source']);
+      assert.deepEqual(pub.powerLaw, { ...PUBLISHED_POWER_LAW });
+      assert.deepEqual(Object.keys(pub.refraction).sort(), [
+        'alpha', 'asOf', 'b0', 'b1', 'c', 'dataEnd', 'dataStart', 'gridOffsets', 'gridPcts', 'note', 'points', 'source',
+      ]);
+      assert.deepEqual(pub.refraction, JSON.parse(JSON.stringify(PUBLISHED_REFRACTION)));
+      assert.equal(pub.refraction.asOf, '2026-11-24');
+      assert.equal(pub.powerLaw.asOf, null);
+      // the live numbers are not the published ones (nothing was overwritten)
+      assert.notEqual(model.n, pub.powerLaw.n);
+      assert.notEqual(model.refraction.b1, pub.refraction.b1);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('/api/status.published: power law always; Refraction only once a height is known; null-safe without spot', async () => {
+  const { ctx, cleanup } = buildCtx();
+  try {
+    await withServer(ctx, async (baseUrl) => {
+      // Before any fit: no heights, no spot.
+      const before = (await getJSON(baseUrl, '/api/status')).body.data;
+      assert.deepEqual(Object.keys(before.published), ['powerLaw']);
+      assert.deepEqual(Object.keys(before.published.powerLaw).sort(), ['deviationPct', 'fairValueNow']);
+      const today = new Date().toISOString().slice(0, 10);
+      const fair = trendUsdAt(PUBLISHED_POWER_LAW.a, PUBLISHED_POWER_LAW.n, tDaysOf(today));
+      assert.equal(before.published.powerLaw.fairValueNow, fair);
+      if (before.spot === null) assert.equal(before.published.powerLaw.deviationPct, null);
+
+      await runRefit(ctx);
+      const st = (await getJSON(baseUrl, '/api/status')).body.data;
+      const pr = st.published.refraction;
+      assert.deepEqual(Object.keys(pr).sort(), ['anchorNow', 'deviationPct', 'fairValueNow', 'floorNow', 'heightIsLive', 'heightNow', 'percentile', 'topNow']);
+      // the same height rule as the live block
+      assert.equal(pr.heightNow, st.refraction.heightNow);
+      assert.equal(pr.heightIsLive, st.refraction.heightIsLive);
+      const fit = publishedRefractionFit();
+      assert.equal(pr.fairValueNow, linePriceAt(fit, 50, pr.heightNow));
+      assert.equal(pr.floorNow, linePriceAt(fit, 0.1, pr.heightNow));
+      assert.equal(pr.anchorNow, linePriceAt(fit, 5, pr.heightNow));
+      assert.equal(pr.topNow, linePriceAt(fit, 99.9, pr.heightNow));
+      assert.ok(pr.floorNow < pr.anchorNow && pr.anchorNow < pr.fairValueNow && pr.fairValueNow < pr.topNow);
+      const spot = st.spot.usd as number;
+      assert.equal(pr.percentile, percentileOf(fit, pr.heightNow, spot), 'grid percentile');
+      assert.ok(Math.abs(pr.deviationPct - ((spot - pr.fairValueNow) / pr.fairValueNow) * 100) < 1e-9);
+      assert.ok(Math.abs(st.published.powerLaw.deviationPct - ((spot - fair) / fair) * 100) < 1e-9);
+      // the live blocks are untouched by the published one
+      assert.notEqual(st.refraction.fairValueNow, pr.fairValueNow);
+      assert.equal(st.fairValueNow, trendUsdAt(st.model.a, st.model.n, tDaysOf(today)));
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('PUT /api/settings {fitSource}: no refit, bad value is a 400; fitSource/model-only changes are quiet', async () => {
+  const { ctx, cleanup } = buildCtx();
+  try {
+    await withServer(ctx, async (baseUrl) => {
+      const count = () => ctx.events.list().filter((e) => e.msg === 'settings updated via API').length;
+      const ok = await putJSON(baseUrl, '/api/settings', { fitSource: 'published' });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.body.data.fitSource, 'published');
+      assert.equal(ctx.jobRunner.current(), null);
+      assert.equal(ctx.jobRunner.last(), null, 'a values switch must not start a refit');
+      assert.equal(count(), 0, 'fitSource-only change must not log');
+      await putJSON(baseUrl, '/api/settings', { fitSource: 'live', model: 'refraction' });
+      assert.equal(count(), 0, 'fitSource + model together is still only a view change');
+      await putJSON(baseUrl, '/api/settings', { fitSource: 'published', refitIntervalHours: 6 });
+      assert.equal(count(), 1, 'together with a real change it logs');
+      await putJSON(baseUrl, '/api/settings', { fitSource: 'published' });
+      assert.equal(count(), 2, 'a no-op logs as before');
+      const bad = await putJSON(baseUrl, '/api/settings', { fitSource: 'frozen' });
+      assert.equal(bad.status, 400);
+      assert.ok(bad.body.errors.some((e: string) => e.includes('fitSource')));
+      assert.equal(ctx.settings.get().fitSource, 'published');
+      assert.equal(ctx.jobRunner.last(), null);
     });
   } finally {
     cleanup();

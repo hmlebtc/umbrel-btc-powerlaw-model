@@ -23,12 +23,23 @@ import {
   trendUsdAt,
 } from './model.js';
 import type { PriceStore } from './priceStore.js';
+import { publishedModelBlock } from './published.js';
+import { buildPublishedStatus } from './publishedView.js';
 import { buildRefractionStatus } from './refractionView.js';
 import type { Scheduler } from './scheduler.js';
 import type { SettingsStore } from './settings.js';
 import type { SourceRegistry } from './sources/types.js';
 import type { SpotAggregator } from './spot.js';
-import type { ApiModel, ApiPrices, ApiStatus, PricePoint, Settings, StatusModel, StatusRefraction } from './types.js';
+import type {
+  ApiModel,
+  ApiPrices,
+  ApiStatus,
+  PricePoint,
+  Settings,
+  StatusModel,
+  StatusPublished,
+  StatusRefraction,
+} from './types.js';
 
 const BODY_LIMIT = 64 * 1024;
 const DEFAULT_MAX_POINTS = 8000;
@@ -190,6 +201,15 @@ function buildStatus(ctx: AppContext): ApiStatus {
     }
   }
 
+  // Published constants evaluated now (v0.3.0): additive, and never allowed to break
+  // the existing payload.
+  let published: StatusPublished | null = null;
+  try {
+    published = buildPublishedStatus(ctx.heightStore, spot && spot.usd > 0 ? spot.usd : null, todayUtc(), Date.now());
+  } catch {
+    published = null;
+  }
+
   return {
     version: ctx.version,
     gitSha: ctx.gitSha,
@@ -205,6 +225,7 @@ function buildStatus(ctx: AppContext): ApiStatus {
     lastDailyAppendAt: ctx.scheduler ? ctx.scheduler.lastDailyAppendAt() : null,
     sources: ctx.registry.statusRows(settings),
     ...(refraction ? { refraction } : {}),
+    ...(published ? { published } : {}),
   };
 }
 
@@ -238,6 +259,7 @@ function buildModel(ctx: AppContext): ApiModel | null {
     falsifiability: falsifiability(model, tToday, spotUsd),
     milestones: milestones(model.a, model.n),
     ...(model.refraction ? { refraction: model.refraction } : {}),
+    published: publishedModelBlock(),
     history: ctx.modelStore.history().map((h) => ({
       fittedAt: h.fittedAt,
       a: h.a,
@@ -291,14 +313,16 @@ async function handleSettingsPut(ctx: AppContext, req: IncomingMessage, res: Ser
   const result = ctx.settings.update(parsed.value as Partial<Settings>);
   if (!result.ok) return fail(res, 400, 'invalid settings', { errors: result.errors });
   ctx.scheduler?.reschedule();
-  // Switching the displayed model is a view choice, not a configuration change: when
-  // it is the ONLY effective change, keep the activity list quiet. Everything else
-  // (including a PUT that changes nothing) logs exactly as in v0.1.8.
+  // Switching the displayed model or the values source (v0.3.0) is a view choice, not
+  // a configuration change: when those are the ONLY effective changes, keep the
+  // activity list quiet. Everything else (including a PUT that changes nothing) logs
+  // exactly as in v0.1.8.
   const after = ctx.settings.get();
-  const { model: modelBefore, ...restBefore } = before;
-  const { model: modelAfter, ...restAfter } = after;
-  const onlyModel = modelBefore !== modelAfter && JSON.stringify(restBefore) === JSON.stringify(restAfter);
-  if (!onlyModel) ctx.events.add('settings', 'settings updated via API');
+  const { model: modelBefore, fitSource: srcBefore, ...restBefore } = before;
+  const { model: modelAfter, fitSource: srcAfter, ...restAfter } = after;
+  const viewChanged = modelBefore !== modelAfter || srcBefore !== srcAfter;
+  const onlyView = viewChanged && JSON.stringify(restBefore) === JSON.stringify(restAfter);
+  if (!onlyView) ctx.events.add('settings', 'settings updated via API');
   return ok(res, ctx.settings.get());
 }
 

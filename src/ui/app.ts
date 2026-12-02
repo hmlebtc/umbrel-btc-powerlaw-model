@@ -272,11 +272,17 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   var lastStatus = null, lastModel = null, lastFittedAt = null;
   // Refraction inputs (v0.2.0): the validated fit from /api/model.refraction and the
   // date -> height map from /api/heights. Both must exist for the mode to engage.
-  var rfFit = null, hmap = null, heightsLoaded = false;
+  var rfLive = null, hmap = null, heightsLoaded = false;
+  // Published values (v0.3.0): /api/model.published, validated. pubPl = { a, n, source,
+  // asOf, note }, rfPub = the Refraction set through RF.readFit (plus its provenance),
+  // pubModel = the power-law payload the page and the chart are fed in Published mode
+  // (the published trend, no bands). All null when the server sends no block.
+  var pubPl = null, rfPub = null, pubModel = null;
+  var appliedPub = false;          // whether the page was last laid out for published values
+  var appliedPlPub = false;        // ... and for the published power law (its band controls are off)
   var appliedMode = null;          // the mode the page was last laid out for
   var rfMilestoneCache = null;     // { key, jan:{year:usd}, oneM, hundredK }
   var lastEvents = [];             // the activity list, read by rfFitFailed()
-  var formModel = null;            // the model value the settings form was filled with (U10)
   var priceSeries = [];   // [[ 'YYYY-MM-DD', usd, flag ], ...] held for the year-end table
   var nextRefitAt = null;
   var jobTimer = null, jobActive = false;
@@ -375,7 +381,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       var present = bandKeyPresent(m, lines, key);
       el.disabled = !present;
       if (present) el.removeAttribute("title");
-      else el.title = "available after the next model update";
+      else el.title = (m && m.published === true) ? PUB_NO_BANDS : "available after the next model update";
     }
   }
 
@@ -528,6 +534,10 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // the v0.1.8 code unchanged.
   function renderReadouts(s) {
     if (rfActive()) { renderReadoutsRf(s); return; }
+    if (pubActive()) { renderReadoutsPub(s); return; }
+    // (v0.3.0) Published asked for but the model (and so the published block) not
+    // loaded yet: leave the tiles as they are rather than flash live-fit numbers
+    if (wantPub() && !lastModel) return;
     // readouts sourced from status
     setText("ro_fairValue", s.fairValueNow != null ? fmtUSD(s.fairValueNow) : "—");
     var dev = $("ro_deviation");
@@ -646,10 +656,11 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     var res = await apiGet("/api/model");
     if (!res.ok) { return false; }
     lastModel = res.data;
-    rfFit = RF.readFit(res.data && res.data.refraction);
-    renderModel(res.data);
-    updateLegendAvailability(res.data);
-    if (chartReady) window.PLChart.setModel(res.data);
+    rfLive = RF.readFit(res.data && res.data.refraction);
+    readPublished(res.data);
+    renderModel(plModel());
+    updateLegendAvailability(plModel());
+    if (chartReady) window.PLChart.setModel(plModel());
     renderYearTable();
     return true;
   }
@@ -670,6 +681,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       renderFalsifiabilityRf();
       return;
     }
+    if (pubActive()) { renderModelPub(); return; }
     setText("ro_n", fmtN(m.n));
     setText("ro_A", m.a != null ? ("10^" + Number(m.a).toFixed(3)) : "—");
     setText("ro_r2", m.r2 != null ? Number(m.r2).toFixed(4) : "—");
@@ -851,6 +863,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     tm = tm || { headPrice: "ytHeadPrice", headHold: "ytHeadHoldings", otherPrice: "ytHeadRfPrice", otherHold: "ytHeadRfHoldings" };
     show(tm.otherPrice, false);
     show(tm.otherHold, false);
+    // (v0.3.0) the third pair of header rows: every pair but the active one stays hidden
+    var heads = ["ytHeadPrice", "ytHeadHoldings", "ytHeadRfPrice", "ytHeadRfHoldings", "ytHeadPubPrice", "ytHeadPubHoldings"];
+    for (var hi = 0; hi < heads.length; hi++) if (heads[hi] !== tm.headPrice && heads[hi] !== tm.headHold) show(heads[hi], false);
     show(tm.headPrice, !on);
     show(tm.headHold, on);
     show("ytHoldingsControl", on);
@@ -1010,8 +1025,10 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       if (!lastModel) { toast("No model yet — nothing to export", "info"); return; }
       var rfx = rfCtx();
       var csv = rfx ? buildYearEndCsvRf(rfx, priceSeries, currentHoldings(), projEndYear())
-                    : buildYearEndCsv(lastModel, priceSeries, currentHoldings(), projEndYear());
-      downloadCsv(csv, csvFileName(!!rfx, lastModel));
+                    : buildYearEndCsv(plModel(), priceSeries, currentHoldings(), projEndYear());
+      // (v0.3.0) a published export says so in its name, with the set's date if it has one
+      var pub = pubActive() ? { asOf: rfx ? rfPub.asOf : pubPl.asOf } : null;
+      downloadCsv(csv, csvFileName(!!rfx, lastModel, pub));
     });
   }
 
@@ -1024,17 +1041,161 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // disabled with the reason. Every Refraction value is computed by the shared RF
   // snippet (the same code the chart draws with), under its one height rule.
   function isNum(v) { return typeof v === "number" && isFinite(v); }
-  function rfReady() { return !!(rfFit && hmap); }
+
+  // =========================================================================
+  //  PUBLISHED VALUES (v0.3.0) — "Values: Live refit | Published"
+  // =========================================================================
+  // The page shows the models' published constants instead of the live refit only
+  // when the user asked for it (settings.fitSource) AND /api/model carried a valid
+  // 'published' block; an older server sends none, so the Published pill is disabled
+  // and the page stays Live. Nothing here holds a coefficient: the sets arrive from
+  // the server. Published mode feeds the SAME code paths a different parameter
+  // object — the active Refraction fit (curRf) and the power-law payload (plModel) —
+  // so the chart, tables and CSV need no branches of their own beyond what the
+  // published sets lack (bands for the power law, the fit's own sample).
+  function readPublished(m) {
+    var p = m && m.published, pl = p && p.powerLaw, rr = p && p.refraction;
+    pubPl = null; rfPub = null; pubModel = null;
+    if (!pl || !isNum(pl.a) || !isNum(pl.n)) return;
+    var rf = RF.readFit(rr);
+    if (!rf || typeof rr.asOf !== "string") return;
+    rf.source = String(rr.source || ""); rf.asOf = rr.asOf; rf.note = String(rr.note || "");
+    pubPl = { a: pl.a, n: pl.n, source: String(pl.source || ""), asOf: typeof pl.asOf === "string" ? pl.asOf : null, note: String(pl.note || "") };
+    rfPub = rf;
+    // The power-law payload for Published mode: the published trend and NO bands (none
+    // are published), with the live record's non-fit fields (sample start, projection)
+    // so the chart's domain is unchanged. The Refraction block rides along for the chart.
+    pubModel = {
+      fittedAt: m.fittedAt, epochDate: m.epochDate, a: pl.a, n: pl.n, bandMode: "published", bandOffsets: {},
+      sample: m.sample, projection: m.projection, refraction: rr, published: true,
+      milestones: pubMilestones(pl.a, pl.n)
+    };
+  }
+  function pubReady() { return !!(pubPl && rfPub && pubModel); }
+  function wantPub() { return !!(settingsCache && settingsCache.fitSource === "published"); }
+  function pubActive() { return wantPub() && pubReady(); }
+  // The Refraction set the page evaluates, and the power-law payload it draws from.
+  function curRf() { return pubActive() ? rfPub : rfLive; }
+  function plModel() { return pubActive() ? pubModel : lastModel; }
+  // Why the Published pill is disabled ("" when it is available).
+  function pubUnavailableReason() {
+    if (pubReady()) return "";
+    if (!lastModel) return "Loading the model…";
+    return "Not available: this app server does not provide published values (it predates them), so the page shows the live refit.";
+  }
+  // "2026-11-24" -> "24 Nov 2026"
+  var MONTHS3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function fmtAsOf(iso) {
+    var ms = RF.dayMs(iso);
+    if (!isNum(ms)) return String(iso || "");
+    var d = new Date(ms);
+    return d.getUTCDate() + " " + MONTHS3[d.getUTCMonth()] + " " + d.getUTCFullYear();
+  }
+  function pubSubLine() { return "published, " + fmtAsOf(rfPub.asOf) + " — not refit"; }
+  // /api/status.published.refraction as a "now" block for the Refraction paths; the
+  // fields only a fit has (its own last close, staleness) are null, and every
+  // percentile is the grid estimate.
+  function pubStatusRf() {
+    var s = lastStatus && lastStatus.published && lastStatus.published.refraction;
+    if (!s || !isNum(s.fairValueNow) || !isNum(s.heightNow)) return null;
+    return {
+      heightNow: s.heightNow, heightIsLive: s.heightIsLive === true, fairValueNow: s.fairValueNow,
+      floorNow: s.floorNow, anchorNow: s.anchorNow, topNow: s.topNow,
+      deviationPct: isNum(s.deviationPct) ? s.deviationPct : null, percentile: isNum(s.percentile) ? s.percentile : null,
+      percentileApprox: true, b1: rfPub.b1, c: rfPub.c, points: rfPub.points, dataEnd: rfPub.dataEnd,
+      priceSeries: "coinmetrics", staleDays: null, lastClose: null
+    };
+  }
+  // The published trend now: the server's block, else the same evaluation here.
+  function pubPlNow(s) {
+    var p = s && s.published && s.published.powerLaw;
+    if (p && isNum(p.fairValueNow)) return { fair: p.fairValueNow, dev: isNum(p.deviationPct) ? p.deviationPct : null };
+    var fair = modelUsdAt(pubModel, Date.now(), 0);
+    var spot = s && s.spot && isNum(s.spot.usd) && s.spot.usd > 0 ? s.spot.usd : null;
+    return { fair: fair, dev: spot && fair > 0 ? (spot - fair) / fair * 100 : null };
+  }
+  // Milestones of the published trend in the shape the server sends for the live fit
+  // (model.ts milestones(): crossing day = round(t), Jan 1 values at whole-day t).
+  function pubMilestones(a, n) {
+    var cross = [], targets = [100000, 1000000, 10000000], years = [2030, 2035, 2040, 2045], jan = [], i;
+    for (i = 0; i < targets.length; i++) {
+      var tc = n > 0 ? Math.pow(10, (Math.log(targets[i]) / Math.LN10 - a) / n) : NaN;
+      cross.push({ usd: targets[i], date: isNum(tc) && tc >= 1 ? isoDay(YEAR_GENESIS + Math.round(tc) * DAY) : null });
+    }
+    for (i = 0; i < years.length; i++) jan.push({ year: years[i], usd: modelUsdAt({ a: a, n: n }, Date.UTC(years[i], 0, 1), 0) });
+    return { crossings: cross, janFirstValues: jan };
+  }
+  // Text the published power-law view writes into tiles whose live text is static
+  // (or written only by another mode): the original is remembered on the first write
+  // and put back by restorePubTexts() before the page is re-laid out, so Live and the
+  // Refraction wording swap (swapModeText) never see a published string.
+  var pubTouched = [];
+  function pubText(id, txt) {
+    var e = $(id);
+    if (!e) return;
+    if (e.pubOrig === undefined) { e.pubOrig = e.textContent; pubTouched.push(e); }
+    e.textContent = txt;
+  }
+  function restorePubTexts() {
+    for (var i = 0; i < pubTouched.length; i++) { pubTouched[i].textContent = pubTouched[i].pubOrig; pubTouched[i].pubOrig = undefined; }
+    pubTouched = [];
+  }
+  var PUB_NOT_PUBLISHED = "not published";
+  var PUB_NO_BANDS = "Not published: the power law's published formula is a trend only, so there are no bands to draw.";
+  // The nine tiles for the published power law: only what the formula defines.
+  function renderReadoutsPub(s) {
+    var p = pubPlNow(s);
+    setText("ro_fairValue", isNum(p.fair) ? fmtUSD(p.fair) : "—");
+    pubText("ro_fairValue_sub", "published trend today");
+    var dev = $("ro_deviation");
+    if (dev) { dev.textContent = fmtPct(p.dev); dev.className = "ro-v " + (p.dev == null ? "" : (p.dev >= 0 ? "pos" : "neg")); }
+    pubText("ro_deviation_sub", "spot vs published trend");
+    setText("ro_quantile", "—");
+    pubText("ro_quantile_sub", "no published bands");
+    setText("ro_days", fmtInt(daysSinceGenesis()));
+    setText("ro_n", fmtN(pubPl.n));
+    pubText("ro_n_sub", "published — fixed");
+    setText("ro_A", "10^" + Number(pubPl.a).toFixed(3));
+    pubText("ro_A_sub", "A = " + Math.pow(10, pubPl.a).toExponential(3) + " · published");
+    setText("ro_r2", "—");
+    pubText("ro_r2_sub", PUB_NOT_PUBLISHED);
+    setText("ro_sigma", "—");
+    pubText("ro_sigma_sub", PUB_NOT_PUBLISHED);
+  }
+  // Corner note, milestones and the (hidden) fit checks for the published power law.
+  function renderModelPub() {
+    setText("bandModeNote", "Power law · published trend (Santostasi) — bands are not published");
+    renderMilestones(pubModel.milestones);
+    setHtml("falsifiability", '<span class="pub-note">The fit checks (n in [5,7], R² healthy, above floor) test the live refit, so they are hidden while published values are shown.</span>');
+  }
+  // Year-end table for the published power law: Year | Actual close | Trend.
+  function pubPlCells(ms, scale) {
+    var price = modelUsdAt(pubModel, ms, 0);
+    return isNum(price) ? "<td>" + esc(fmtUSD(price * scale)) + "</td>" : "<td>—</td>";
+  }
+  // Controls that have nothing to act on with the published power law (no bands):
+  // disabled with the reason, and restored exactly when the mode is left.
+  function markPubControls(plPub) {
+    var ids = ["tgBands", "moreBandsToggle"];
+    for (var i = 0; i < ids.length; i++) {
+      var el = $(ids[i]);
+      if (!el) continue;
+      el.disabled = plPub;
+      if (plPub) el.title = PUB_NO_BANDS; else el.removeAttribute("title");
+    }
+    show("pubBandsNote", plPub);
+  }
+  function rfReady() { return !!(curRf() && hmap); }
   function wantRf() { return !!(settingsCache && settingsCache.model === "refraction"); }
   function rfActive() { return wantRf() && rfReady(); }
-  function rfCtx() { return rfActive() ? { fit: rfFit, hm: hmap, now: rfNowRef() } : null; }
+  function rfCtx() { return rfActive() ? { fit: curRf(), hm: hmap, now: rfNowRef() } : null; }
   // Why the Refraction pill is disabled ("" when it is available). A missing block
   // is "not fitted yet" unless the update that produced the current fit logged a
   // Refraction failure or skip (U6).
   function rfUnavailableReason() {
     if (rfReady()) return "";
     if (!lastModel || !heightsLoaded) return "Loading the Refraction model…";
-    if (!rfFit) {
+    if (!curRf()) {
       if (rfFitFailed()) return "Not available: the latest model update could not fit the Refraction model (see Activity). It needs block heights and at least two years of daily closes, and is tried again at every update.";
       return "Not fitted yet: the Refraction model appears after the model update that is " + (jobActive ? "running now." : "due next (or press Update model).");
     }
@@ -1069,7 +1230,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // else the same numbers evaluated here at the live tip (or projected height).
   function rfNow() {
     if (!rfReady()) return null;
-    var s = lastStatus && lastStatus.refraction;
+    var rfFit = curRf();
+    var s = pubActive() ? pubStatusRf() : (lastStatus && lastStatus.refraction);
     if (s && isNum(s.fairValueNow) && isNum(s.heightNow)) return s;
     var hn = RF.heightNow(hmap, Date.now());
     if (!hn) return null;
@@ -1094,6 +1256,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // How many whole days the fit's last close lags behind yesterday (UTC): the
   // server's staleDays, else the same count here.
   function rfStaleDays() {
+    if (pubActive()) return null;    // a published set is never "behind": it is not refit
+    var rfFit = curRf();
     var s = lastStatus && lastStatus.refraction;
     if (s && isNum(s.staleDays)) return s.staleDays;
     var end = rfFit ? RF.dayMs(rfFit.dataEnd) : NaN;
@@ -1106,6 +1270,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   function renderReadoutsRf(s) {
     var r = rfNow();
     if (!r) return;
+    var rfFit = curRf(), pub = pubActive();
     setText("ro_fairValue", fmtUSD(r.fairValueNow));
     var dev = $("ro_deviation");
     if (dev) { dev.textContent = fmtPct(r.deviationPct); dev.className = "ro-v " + (r.deviationPct == null ? "" : (r.deviationPct >= 0 ? "pos" : "neg")); }
@@ -1113,17 +1278,17 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     setText("ro_n", fmtUSD(r.floorNow));
     setText("ro_n_sub", "0.1% line today");
     setText("ro_A", isNum(r.b1) ? Number(r.b1).toFixed(3) : "—");
-    setText("ro_A_sub", (r.points != null ? fmtInt(r.points) + " closes · " : "") + "fit through " + (r.dataEnd || rfFit.dataEnd));
+    setText("ro_A_sub", pub ? pubSubLine() : (r.points != null ? fmtInt(r.points) + " closes · " : "") + "fit through " + (r.dataEnd || rfFit.dataEnd));
     setText("ro_r2", isNum(r.c) ? Number(r.c).toFixed(4) : "—");
     var S = RF.decayAt(rfFit.c, rfFit.alpha, r.heightNow);
-    setText("ro_r2_sub", isNum(S) ? ("S = " + S.toFixed(3) + " at this height") : "");
+    setText("ro_r2_sub", pub ? pubSubLine() : isNum(S) ? ("S = " + S.toFixed(3) + " at this height") : "");
     setText("ro_sigma", fmtUSD(r.topNow));
     setText("ro_days", fmtInt(Math.round(r.heightNow)));
     setText("ro_days_sub", r.heightIsLive ? "live chain tip" : "estimated (+144 blocks/day)");
   }
   // Corner note, staleness chip and explainer data-source sentence (U3, U8).
   function renderRfNotes() {
-    var on = rfActive();
+    var on = rfActive(), pub = pubActive(), rfFit = curRf();
     var stale = on ? rfStaleDays() : null;
     var chip = $("rfStaleChip");
     if (chip) {
@@ -1134,6 +1299,11 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
         " days older than yesterday. The lines are still drawn from that fit; the next successful update catches up.") : "";
     }
     if (!on) return;
+    if (pub) {
+      setText("bandModeNote", "Refraction · published values (" + rfPub.source + ", " + fmtAsOf(rfPub.asOf) + ")");
+      setText("rfExplainSources", "The published lines were fitted by the author on Coin Metrics daily closes; the app only evaluates them, so its own price series does not move them. ");
+      return;
+    }
     setText("bandModeNote", "Refraction (Plan C) · " + seriesName(rfFit.priceSeries) + " · fit through " + rfFit.dataEnd);
     setText("rfExplainSources", rfFit.priceSeries === "canonical" ?
       "Prices are the app's own daily price series: Coin Metrics closes - the series the author uses - were not available for the latest fit, so the top line can sit several percent away from his. " :
@@ -1158,8 +1328,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     return { jan: jan, oneM: oneM === null ? null : isoDay(oneM), hundredK: hundredK === null ? null : isoDay(hundredK) };
   }
   function renderMilestonesRf() {
-    var now = rfNowRef();
-    var key = lastFittedAt + "|" + (hmap ? hmap.n + ":" + hmap.lastH : "") + "|" + (now ? now.h + ":" + utcDay(now.ms) : "");
+    var now = rfNowRef(), rfFit = curRf();
+    var key = lastFittedAt + "|" + (pubActive() ? "pub" : "live") + "|" + (hmap ? hmap.n + ":" + hmap.lastH : "") + "|" + (now ? now.h + ":" + utcDay(now.ms) : "");
     if (!rfMilestoneCache || rfMilestoneCache.key !== key) {
       rfMilestoneCache = rfMilestones(rfFit, hmap, now);
       rfMilestoneCache.key = key;
@@ -1197,7 +1367,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   function renderFalsifiabilityRf() {
     var spot = lastStatus && lastStatus.spot && isNum(lastStatus.spot.usd) ? lastStatus.spot.usd : null;
-    var f = rfFalsifiability(rfFit, hmap, priceSeries, rfNow(), spot, rfNowRef());
+    var f = rfFalsifiability(curRf(), hmap, priceSeries, rfNow(), spot, rfNowRef());
     var chip = function (ok, label, title) {
       var cls = ok === false ? "fchip-bad" : (ok === true ? "fchip-ok" : "fchip-unk");
       return '<span class="fchip ' + cls + '" title="' + esc(title) + '">' + esc(label) + "</span>";
@@ -1288,9 +1458,13 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     }
     return BOM + lines.join("\r\n");
   }
-  // Export file name per mode; the power-law name is the v0.1.5 one, unchanged.
-  function csvFileName(isRf, m) {
-    return (isRf ? "btc-refraction-year-end_" : "btc-powerlaw-year-end_") + fittedDate(m) + ".csv";
+  // Export file name per mode; the power-law name is the v0.1.5 one, unchanged. A
+  // published export (pub = { asOf }) replaces the fit date with "published" and the
+  // set's own date when it has one (v0.3.0).
+  function csvFileName(isRf, m, pub) {
+    var stem = isRf ? "btc-refraction-year-end_" : "btc-powerlaw-year-end_";
+    if (pub) return stem + "published" + (pub.asOf ? "_" + pub.asOf : "") + ".csv";
+    return stem + fittedDate(m) + ".csv";
   }
 
   // The table's model-specific parts behind one object, so renderYearTable() stays
@@ -1302,6 +1476,15 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
         cells: function (ms, sc) { return rfModelCells(rfx, ms, sc); },
         tint: function (y, nowY, close, ms) { return rfTintClass(rfx, y, nowY, close, ms); },
         headPrice: "ytHeadRfPrice", headHold: "ytHeadRfHoldings", otherPrice: "ytHeadPrice", otherHold: "ytHeadHoldings"
+      };
+    }
+    if (pubActive()) {
+      // (v0.3.0) the published power law has a trend and nothing else: its own header
+      // rows (Year | Actual close | Trend), the tint against the published trend
+      return {
+        cells: function (ms, sc) { return pubPlCells(ms, sc); },
+        tint: function (y, nowY, close, ms) { return actualTintClass(pubModel, y, nowY, close, ms); },
+        headPrice: "ytHeadPubPrice", headHold: "ytHeadPubHoldings", otherPrice: "ytHeadPrice", otherHold: "ytHeadHoldings"
       };
     }
     var m = lastModel;
@@ -1357,6 +1540,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (!on) return;
     var now = rfNow(), ref = rfNowRef();
     if (!now || !ref) return;
+    var rfFit = curRf();
     var data = pctTableData(rfFit, hmap, ref);
     var head = '<th scope="col">Line</th>';
     var LBL = ["Today", "1 year", "3 years", "5 years"];
@@ -1393,50 +1577,76 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       (spotRow >= 0 ? " The green rule marks where today's price sits on the ladder." : ""));
   }
 
-  // ---- the switch (spec 6.1) ------------------------------------------------
+  // ---- the switches (spec 6.1; v0.3.0 adds Values on the same mechanism) ----
   function wireModelSwitch() {
     var pl = $("model_powerLaw"), rfb = $("model_refraction");
-    if (pl) pl.addEventListener("click", function () { setModelSetting("powerLaw"); });
-    if (rfb) rfb.addEventListener("click", function () { if (!rfb.disabled) setModelSetting("refraction"); });
+    if (pl) pl.addEventListener("click", function () { setSwitch(SW_MODEL, "powerLaw"); });
+    if (rfb) rfb.addEventListener("click", function () { if (!rfb.disabled) setSwitch(SW_MODEL, "refraction"); });
+    var lv = $("values_live"), pb = $("values_published");
+    if (lv) lv.addEventListener("click", function () { setSwitch(SW_VALUES, "live"); });
+    if (pb) pb.addEventListener("click", function () { if (!pb.disabled) setSwitch(SW_VALUES, "published"); });
+  }
+  // A display setting behind a pill pair and a Settings select: 'key' in the server
+  // settings, its default, the select's id, the toast on a refused switch. Each
+  // switch carries its own serialisation state (want / inFlight / confirmed) and the
+  // value its select was last filled with (form, for U10).
+  function makeSwitch(key, dflt, sel, failMsg) {
+    return { key: key, dflt: dflt, sel: sel, failMsg: failMsg, want: null, inFlight: false, confirmed: null, form: null };
+  }
+  var SW_MODEL = makeSwitch("model", "powerLaw", "cfg_model", "Could not switch the model");
+  var SW_VALUES = makeSwitch("fitSource", "live", "cfg_fitSource", "Could not switch the values");
+  var SWITCHES = [SW_MODEL, SW_VALUES];
+  function swVal(sw, c) { return (c && c[sw.key]) || sw.dflt; }
+  function anySwitchInFlight() { for (var i = 0; i < SWITCHES.length; i++) if (SWITCHES[i].inFlight) return true; return false; }
+  // Adopt a server echo of the settings without undoing another switch's pending
+  // request: a reply to one switch's PUT carries the server's then-current value of
+  // the other, which may be older than what the user has since asked for.
+  function adoptSettings(data, self) {
+    settingsCache = data;
+    for (var i = 0; i < SWITCHES.length; i++) {
+      var o = SWITCHES[i];
+      if (o !== self && o.want !== null && (o.inFlight || o.want !== o.confirmed)) settingsCache[o.key] = o.want;
+    }
   }
   // Writes the server setting (follows the user across devices; never refits).
   // The page switches at once. The PUTs are SERIALISED (U1): one in flight at a
-  // time, and when it returns, the latest requested value is sent again if it
-  // differs — so the server ends in the last requested state, no reply can be
+  // time per switch, and when it returns, the latest requested value is sent again
+  // if it differs — so the server ends in the last requested state, no reply can be
   // overtaken by an older one, and the page matches the server after the last
   // reply. A refused final PUT reverts to the last value the server confirmed.
-  var modelWant = null, modelInFlight = false, modelConfirmed = null;
-  function setModelSetting(v) {
+  function setSwitch(sw, v) {
     if (!settingsCache) { toast("Settings not loaded yet", "info"); return; }
-    if (modelConfirmed === null) modelConfirmed = settingsCache.model || "powerLaw";
-    modelWant = v;
-    settingsCache.model = v;
-    setV("cfg_model", v); formModel = v;
+    if (sw.confirmed === null) sw.confirmed = swVal(sw, settingsCache);
+    sw.want = v;
+    settingsCache[sw.key] = v;
+    setV(sw.sel, v); sw.form = v;
     applyMode();
-    pumpModel();
+    pumpSwitch(sw);
   }
-  async function pumpModel() {
-    if (modelInFlight) return;
-    modelInFlight = true;
+  async function pumpSwitch(sw) {
+    if (sw.inFlight) return;
+    sw.inFlight = true;
     for (;;) {
-      var v = modelWant;
-      if (v === modelConfirmed) break;
-      var res = await apiPut("/api/settings", { model: v });
-      if (res.ok && res.data) modelConfirmed = res.data.model || v;
-      if (modelWant !== v) continue;          // the user switched again meanwhile
+      var v = sw.want;
+      if (v === sw.confirmed) break;
+      var patch = {};
+      patch[sw.key] = v;
+      var res = await apiPut("/api/settings", patch);
+      if (res.ok && res.data) sw.confirmed = res.data[sw.key] || v;
+      if (sw.want !== v) continue;            // the user switched again meanwhile
       if (res.ok && res.data) {
-        settingsCache = res.data;
+        adoptSettings(res.data, sw);
       } else {
-        settingsCache.model = modelConfirmed;
-        modelWant = modelConfirmed;
-        toast(res.error || "Could not switch the model", "error");
+        settingsCache[sw.key] = sw.confirmed;
+        sw.want = sw.confirmed;
+        toast(res.error || sw.failMsg, "error");
       }
-      setV("cfg_model", settingsCache.model || "powerLaw"); formModel = settingsCache.model || "powerLaw";
+      setV(sw.sel, swVal(sw, settingsCache)); sw.form = swVal(sw, settingsCache);
       reflectModelNote();
       applyMode();
       break;
     }
-    modelInFlight = false;
+    sw.inFlight = false;
   }
   function markModelSwitch() {
     var on = rfActive(), reason = rfUnavailableReason();
@@ -1451,9 +1661,25 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   function reflectModelNote() {
     var e = $("err_model");
-    if (!e) return;
-    e.textContent = (val("cfg_model") === "refraction" && !rfReady() && lastModel && heightsLoaded) ?
+    if (e) e.textContent = (val("cfg_model") === "refraction" && !rfReady() && lastModel && heightsLoaded) ?
       "Refraction is not available yet - the page shows the power law until it is." : "";
+    var f = $("err_fitSource");
+    if (f) f.textContent = (val("cfg_fitSource") === "published" && !pubReady() && lastModel) ?
+      "Published values are not available from this server - the page shows the live refit." : "";
+  }
+  // The Values pill pair, the neutral "published" chip, and the controls the
+  // published power law has nothing for (v0.3.0).
+  function markValuesSwitch() {
+    var on = pubActive(), reason = pubUnavailableReason();
+    var lv = $("values_live"), pb = $("values_published");
+    if (lv) { lv.className = "seg" + (on ? "" : " seg-on"); lv.setAttribute("aria-pressed", on ? "false" : "true"); }
+    if (pb) {
+      pb.className = "seg" + (on ? " seg-on" : "");
+      pb.setAttribute("aria-pressed", on ? "true" : "false");
+      pb.disabled = !!reason;
+      if (reason) pb.title = reason; else pb.removeAttribute("title");
+    }
+    show("pubChip", on);
   }
 
   // ---- block heights: load, retry, refresh (U2) ----------------------------
@@ -1483,7 +1709,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   function maybeRetryHeights(s) {
     if (heightsLoading || !heightsLoaded) return;
-    var hasRf = !!(s && (s.refraction || (lastModel && lastModel.refraction)));
+    var hasRf = !!(s && (s.refraction || (lastModel && lastModel.refraction) || pubActive()));
     if (!hasRf) return;
     var now = Date.now();
     if (!hmap) {
@@ -1541,13 +1767,31 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     }
   }
 
+  // (v0.3.0) The explainer paragraphs that read differently with published values
+  // carry their published wording in data-pub; swapped like data-rf, but on the
+  // Values switch (the two attributes are never on the same element).
+  function swapPubText(on) {
+    if (!document.querySelectorAll) return;
+    var els = document.querySelectorAll("[data-pub]");
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.liveText === undefined) el.liveText = el.textContent;
+      el.textContent = on ? el.getAttribute("data-pub") : el.liveText;
+    }
+  }
+
   // Lay the page out for the active model. Cheap and idempotent: called whenever
   // an input to the decision changes (settings, model, heights, the pill, status).
   function applyMode() {
-    var on = false;
+    var on = false, pub = false;
     try { on = rfActive(); } catch (e) { on = false; }
+    try { pub = pubActive(); } catch (e2) { pub = false; }
     markModelSwitch();
+    markValuesSwitch();
     reflectModelNote();
+    // (v0.3.0) published strings come off BEFORE the Refraction wording swaps, so
+    // neither swap ever remembers the other's text as its original
+    if (on !== appliedMode || pub !== appliedPub) restorePubTexts();
     if (on !== appliedMode) {
       appliedMode = on;
       swapModeText(on);
@@ -1556,6 +1800,19 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       applyExplain();
       if (infoOpenBtn) closeInfo();
     }
+    if (pub !== appliedPub) {
+      // Values switched: the chart and the legend get the other parameter object
+      // (published: the published trend, no bands, the published Refraction set)
+      appliedPub = pub;
+      swapPubText(pub);
+      if (chartReady && lastModel) window.PLChart.setModel(plModel());
+      if (lastModel) updateLegendAvailability(plModel());
+      rfMilestoneCache = null;
+      if (infoOpenBtn) closeInfo();
+    }
+    // the published power law has no bands: their controls are disabled with the reason
+    var plPub = pub && !on;
+    if (plPub !== appliedPlPub) { appliedPlPub = plPub; markPubControls(plPub); }
     markToggles();
     if (window.PLChart && window.PLChart.setNow) window.PLChart.setNow(on ? rfNowRef() : null);
     if (window.PLChart && window.PLChart.setMode) window.PLChart.setMode(on ? "refraction" : "powerLaw");
@@ -1715,15 +1972,20 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
 
   async function reloadModelAndPrices() {
     var before = lastModel ? { n: lastModel.n, r2: lastModel.r2 } : null;
-    var rfBefore = rfFit ? { b1: rfFit.b1, c: rfFit.c } : null;
+    var rfBefore = rfLive ? { b1: rfLive.b1, c: rfLive.c } : null;
     var okM = await loadModel();
     await loadHeights();
     await loadPrices();
     applyMode();
-    if (userRefitPending && okM && lastModel && rfActive()) {
+    if (userRefitPending && okM && lastModel && pubActive()) {
+      // (v0.3.0) the live refit ran, but the page shows the published values, which
+      // a refit never moves: say so instead of quoting live numbers
       userRefitPending = false;
-      toast("Model updated — b1=" + (rfBefore ? fmtN4(rfBefore.b1) + "→" : "") + fmtN4(rfFit.b1) +
-        ", c=" + (rfBefore ? fmtN4(rfBefore.c) + "→" : "") + fmtN4(rfFit.c), "ok");
+      toast("Model updated (live refit) — the page shows published values, which do not change", "ok");
+    } else if (userRefitPending && okM && lastModel && rfActive()) {
+      userRefitPending = false;
+      toast("Model updated — b1=" + (rfBefore ? fmtN4(rfBefore.b1) + "→" : "") + fmtN4(rfLive.b1) +
+        ", c=" + (rfBefore ? fmtN4(rfBefore.c) + "→" : "") + fmtN4(rfLive.c), "ok");
     } else if (userRefitPending && okM && lastModel) {
       userRefitPending = false;
       var msg;
@@ -1900,14 +2162,18 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // of the form, which may hold unsaved edits — and nothing while a switch of our
   // own is in flight.
   async function refreshSettings() {
-    if (document.hidden || modelInFlight || !settingsCache) return;
+    if (document.hidden || anySwitchInFlight() || !settingsCache) return;
     var res = await apiGet("/api/settings");
-    if (!res.ok || !res.data || modelInFlight) return;
-    var untouched = val("cfg_model") === formModel;
+    if (!res.ok || !res.data || anySwitchInFlight()) return;
+    var untouched = [], i;
+    for (i = 0; i < SWITCHES.length; i++) untouched.push(val(SWITCHES[i].sel) === SWITCHES[i].form);
     settingsCache = res.data;
-    modelConfirmed = settingsCache.model || "powerLaw";
-    modelWant = modelConfirmed;
-    if (untouched) { setV("cfg_model", modelConfirmed); formModel = modelConfirmed; }
+    for (i = 0; i < SWITCHES.length; i++) {
+      var sw = SWITCHES[i];
+      sw.confirmed = swVal(sw, settingsCache);
+      sw.want = sw.confirmed;
+      if (untouched[i]) { setV(sw.sel, sw.confirmed); sw.form = sw.confirmed; }
+    }
     applyMode();
   }
   async function loadSettings() {
@@ -1921,7 +2187,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     setV("cfg_projectionEndYear", c.projectionEndYear != null ? c.projectionEndYear : 2045);
     setV("cfg_bandMode", c.bandMode || "pointInTime");
     setV("cfg_model", c.model === "refraction" ? "refraction" : "powerLaw");
-    formModel = c.model === "refraction" ? "refraction" : "powerLaw";
+    SW_MODEL.form = c.model === "refraction" ? "refraction" : "powerLaw";
+    setV("cfg_fitSource", c.fitSource === "published" ? "published" : "live");
+    SW_VALUES.form = c.fitSource === "published" ? "published" : "live";
     setV("cfg_sourceMode", c.sourceMode || "auto");
     var en = c.enabledSources || {};
     for (var i = 0; i < SOURCES.length; i++) setC("cfg_src_" + SOURCES[i], en[SOURCES[i]] !== false);
@@ -1949,7 +2217,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     // (U10) the model goes into a Save only when this form changed it, so a stale
     // tab cannot write back a choice made since on another device
     var mv = val("cfg_model");
-    if (mv && mv !== formModel) out.model = mv;
+    if (mv && mv !== SW_MODEL.form) out.model = mv;
+    var fv = val("cfg_fitSource");
+    if (fv && fv !== SW_VALUES.form) out.fitSource = fv;
     return out;
   }
   // client-side pre-validation mirroring spec sections 7 and 3.3
@@ -1960,6 +2230,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (!(s.projectionEndYear >= 2030 && s.projectionEndYear <= 2055)) e.projectionEndYear = "2030–2055";
     if (s.bandMode !== "pointInTime" && s.bandMode !== "fullSample" && s.bandMode !== "quantileRegression") e.bandMode = "invalid band mode";
     if (s.model !== undefined && s.model !== "powerLaw" && s.model !== "refraction") e.model = "invalid model";
+    if (s.fitSource !== undefined && s.fitSource !== "live" && s.fitSource !== "published") e.fitSource = "invalid values source";
     if (s.sourceMode !== "auto" && s.sourceMode !== "manual") e.sourceMode = "invalid source mode";
     if (s.sourceMode === "manual") {
       var en = s.enabledSources;
@@ -1999,6 +2270,13 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
         unbusy(btn, old);
         if (res.ok) {
           settingsCache = res.data || payload;
+          // the select may have changed a switch's setting: what the server now holds
+          // is what a later pill click must compare against
+          for (var si = 0; si < SWITCHES.length; si++) {
+            if (!SWITCHES[si].inFlight && SWITCHES[si].confirmed !== null) {
+              SWITCHES[si].confirmed = swVal(SWITCHES[si], settingsCache); SWITCHES[si].want = SWITCHES[si].confirmed;
+            }
+          }
           fillSettingsForm(settingsCache);
           renderYearTable();   // projectionEndYear may have changed the row range
           applyMode();         // the model setting may have changed (never refits)
@@ -2017,6 +2295,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (sm) sm.addEventListener("change", reflectSourceMode);
     var mdl = $("cfg_model");
     if (mdl) mdl.addEventListener("change", reflectModelNote);
+    var fsrc = $("cfg_fitSource");
+    if (fsrc) fsrc.addEventListener("change", reflectModelNote);
     var toggle = $("settingsToggle");
     if (toggle) toggle.addEventListener("click", function () {
       var body = $("settingsBody");
@@ -2148,11 +2428,68 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       "Export CSV downloads this table with full-precision numbers, the block height used for each year, and every line of the ladder (0.1% to 99.9%) - not just the columns shown. In My holdings mode it exports your holdings and their values instead of prices."
     ]
   };
+  // v0.3.0: the Values switch and the published wording of the popovers that read
+  // differently there. The sentences that name the published numbers are built from
+  // the block the server sent (valuesHelp), so the page keeps no copy of them.
+  HELP.valuesSwitch = [
+    "Chooses where the numbers on this page come from. Live refit: the app fits each model to its own price and block-height data at every update, so the lines move a little as new days arrive. Published: the fixed numbers each model's author has put out. They are frozen - they do not move when the app refits.",
+    "Why the two differ: the live refit keeps learning from every new daily close, while a published set is a snapshot taken on one day, and the authors' own later refits drift away from it too. For the power law the app also fits a different price history than the author used, so its exponent lands a little lower. Neither is a forecast, and neither is financial advice.",
+    "The choice is saved in the app's settings, like the model switch, so it follows you to every device. Switching never refits anything."
+  ];
+  HELP.fitSource = "Which numbers the page shows: the app's own Live refit (fitted at every update), or the Published values each model's author has put out, which never change. The same switch sits above the chart; changing it never starts a refit.";
+  function valuesHelp() {
+    var out = HELP.valuesSwitch.slice(0, 1);
+    if (pubReady()) {
+      out.push("Power law: " + pubPl.source + "'s fixed trend, price = " + Math.pow(10, pubPl.a).toExponential(4) + " x (days since 3 Jan 2009)^" + pubPl.n +
+        ", in the form it is commonly quoted (the app took it from secondary sources). No percentile bands are published with it, so in this mode only the trend line is drawn.");
+      out.push("Refraction: " + rfPub.source + "'s anchor and decay numbers as published with his tables for the daily close of " + fmtAsOf(rfPub.asOf) +
+        " (b1 = " + rfPub.b1 + ", c = " + rfPub.c + "). He does not state where each percentile line sits; the app infers those positions from his published tables, which these values reproduce to within about 0.05%. Percentiles read between the nine lines are estimates, marked with ≈.");
+    }
+    return out.concat(HELP.valuesSwitch.slice(1));
+  }
+  var HELP_PUB_PL = {
+    fairValue: "The published power-law trend at today's date: the author's fixed formula, A x t^n with t = days since genesis, evaluated for today. It does not move when the app refits.",
+    deviation: "How far the live price sits from the published trend today: (spot - trend) / trend. Negative means price is below the published trend; positive means above.",
+    quantile: "Not available with published values: the power law's author publishes the trend only, with no percentile bands, so there is nothing to rank today's price against. Switch Values to Live refit for the app's own bands.",
+    exponentN: "The published exponent n - how steeply the trend climbs with time in the author's fixed formula. It never changes here; the app's own estimate is shown under Live refit.",
+    coeffA: "The published scale constant A of the author's formula, shown as 10^a. Fixed: it does not move when the app refits.",
+    r2: "R² measures how well a fit matches the price history. It belongs to the app's live refit, not to the published formula, so it is not shown here.",
+    sigma: "The typical spread of prices around the trend comes from the live refit's leftovers; the published formula does not come with one, so it is not shown here.",
+    yearEndTable: [
+      "December 31st values for every year: past years show the actual closing price; every year shows where the published power-law trend sits on that date. The published formula is a trend only, so the percentile columns of the live table are not shown. Years past ~2040 are shown faded.",
+      "My holdings mode works as usual: it multiplies your holdings by the actual close and by the published trend for each year. The amounts are stored only on your Umbrel. This is a what-if illustration, not financial advice.",
+      "The actual value is tinted green when the year finished at or above the published trend, red when below; for the year in progress the comparison uses the trend at the date of the latest close.",
+      "Export CSV downloads this table - Year, actual close and the published trend - with full-precision numbers; its file name says it holds published values."
+    ]
+  };
+  var HELP_PUB_RF = {
+    quantile: "Where the live price sits among the author's nine published lines at today's height. It is read between the lines, so it is an estimate (marked ≈): the author publishes the lines, not the full ladder behind them.",
+    coeffA: "The published anchor exponent b1: how steeply the 5% anchor line, A = 10^b0 x height^b1, climbs as blocks are mined. It is the author's number for his tables and does not move when the app refits.",
+    r2: "The published decay rate c: how quickly the lines above the anchor bend toward it as the chain grows (each upper line's reach is multiplied by S = 1 - tanh(c x height / 200,000)^1.25). It is the author's number and does not move when the app refits.",
+    pctTable: [
+      "Each published Refraction line's price today and at the same date one, three and five years from now. 'Today' uses the current block height; each horizon adds 144 blocks per calendar day, so those heights - and everything evaluated at them - are projections.",
+      "The lines are the author's published values, not the app's refit, so they do not change at updates. The percentile of the last close is read between his nine lines and is therefore an estimate (≈). Not financial advice."
+    ],
+    yearEndTable: [
+      "December 31st values for every year: past years show the actual closing price; every year shows where the author's published Refraction lines sit at that date's block height - the stored height for past years, a projection at 144 blocks per day for future ones. These are his fixed values; they do not move when the app refits.",
+      "My holdings mode multiplies your holdings by each line's price for that year; past years use the actual closing price. The amounts are stored only on your Umbrel. This is a what-if illustration, not financial advice.",
+      "The actual value is tinted green when the year finished at or above the published 50% line, red when below.",
+      "Export CSV downloads this table with every published line (0.1% to 99.9%) and the block height used for each year; its file name says it holds published values and their date."
+    ]
+  };
   function helpBody(key) {
-    var body = (rfActive() && HELP_RF[key] != null) ? HELP_RF[key] : HELP[key];
+    var pub = pubActive(), rfm = rfActive(), body;
+    if (pub && rfm && HELP_PUB_RF[key] != null) body = HELP_PUB_RF[key];
+    else if (pub && !rfm && HELP_PUB_PL[key] != null) body = HELP_PUB_PL[key];
+    else body = (rfm && HELP_RF[key] != null) ? HELP_RF[key] : HELP[key];
+    if (key === "valuesSwitch") body = valuesHelp();
     if (key === "modelSwitch" || key === "model") {
       var reason = rfUnavailableReason();
       if (reason) body = (Array.isArray(body) ? body : [body]).concat(["Refraction: " + reason]);
+    }
+    if (key === "valuesSwitch" || key === "fitSource") {
+      var pr = pubUnavailableReason();
+      if (pr) body = (Array.isArray(body) ? body : [body]).concat(["Published: " + pr]);
     }
     return body;
   }
@@ -2286,6 +2623,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       pctTableData: pctTableData, lastCloseStats: lastCloseStats, milestones: rfMilestones,
       falsifiability: rfFalsifiability, csvFileName: csvFileName
     },
+    // v0.3.0 published values, for the boot-harness tests
+    values: function () { return pubActive() ? "published" : "live"; },
+    help: helpBody,
     // the page's current decision, for the boot-harness tests
     mode: function () { return rfActive() ? "refraction" : "powerLaw"; },
     unavailableReason: rfUnavailableReason

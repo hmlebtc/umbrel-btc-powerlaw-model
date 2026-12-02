@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 
 import { log } from './log.js';
-import type { BandMode, EnabledSources, ModelKind, Settings, SourceMode } from './types.js';
+import type { BandMode, EnabledSources, FitSource, ModelKind, Settings, SourceMode } from './types.js';
 
 // ---------------------------------------------------------------------------
 // Defaults — must match the compose env defaults (Agent C) so a fresh install
@@ -28,6 +28,9 @@ export function defaultSettings(): Settings {
     projectionEndYear: 2045,
     bandMode: 'pointInTime',
     model: 'powerLaw',
+    // v0.3.0: live refit (default) or the models' published constants; a settings.json
+    // written before it lacks the key and deepMerge defaults it to 'live'.
+    fitSource: 'live',
     sourceMode: 'auto',
     enabledSources: {
       blockchainInfo: true,
@@ -63,6 +66,7 @@ const SPOT_SOURCE_KEYS: Array<keyof EnabledSources> = [
 
 const BAND_MODES: BandMode[] = ['pointInTime', 'fullSample', 'quantileRegression'];
 const MODELS: ModelKind[] = ['powerLaw', 'refraction'];
+const FIT_SOURCES: FitSource[] = ['live', 'published'];
 const SOURCE_MODES: SourceMode[] = ['auto', 'manual'];
 
 // ---------------------------------------------------------------------------
@@ -148,6 +152,9 @@ export function validateSettings(input: Settings): ValidationResult {
   }
   if (!MODELS.includes(c.model)) {
     reset('model', `model must be one of ${MODELS.map((m) => `'${m}'`).join(', ')}`);
+  }
+  if (!FIT_SOURCES.includes(c.fitSource)) {
+    reset('fitSource', `fitSource must be one of ${FIT_SOURCES.map((m) => `'${m}'`).join(', ')}`);
   }
   if (!SOURCE_MODES.includes(c.sourceMode)) {
     reset('sourceMode', "sourceMode must be 'auto' or 'manual'");
@@ -266,6 +273,7 @@ export function seedSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): Setti
   if (endYear !== undefined) c.projectionEndYear = endYear;
   if (env.BPL_BAND_MODE) c.bandMode = env.BPL_BAND_MODE as BandMode;
   if (env.BPL_MODEL) c.model = env.BPL_MODEL as ModelKind;
+  if (env.BPL_FIT_SOURCE) c.fitSource = env.BPL_FIT_SOURCE as FitSource;
   if (env.BPL_SOURCE_MODE) c.sourceMode = env.BPL_SOURCE_MODE as SourceMode;
 
   // NOTE (spec 13.2): `holdings` is deliberately NOT seeded from any BPL_* env

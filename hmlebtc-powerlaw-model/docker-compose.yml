@@ -55,4 +55,5 @@ services:
       # Model shown on the dashboard: powerLaw (default) | refraction. Both are always fitted;
       # this only picks which one is displayed.
       BPL_MODEL: powerLaw
+      BPL_FIT_SOURCE: live
       BPL_SOURCE_MODE: auto
