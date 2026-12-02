@@ -74,7 +74,7 @@ test('refraction: published coefficients, nine ladder points, provenance', () =>
   assert.deepEqual(r.gridPcts, REFRACTION_LADDER.slice(), 'grid = the nine drawn lines');
   assert.equal(r.gridOffsets.length, 9);
   assert.equal(r.gridOffsets[2], 0, 'the 5% line is the anchor: offset exactly 0');
-  assert.deepEqual(r.gridOffsets, [-0.088311, -0.05669, 0, 0.1141, 0.213687, 0.530684, 0.966844, 1.441771, 1.783144]);
+  assert.deepEqual(r.gridOffsets, [-0.088311, -0.05665, 0, 0.1141, 0.213687, 0.530684, 0.966844, 1.441771, 1.783144]);
   for (let i = 1; i < r.gridOffsets.length; i++) {
     assert.ok((r.gridOffsets[i] as number) > (r.gridOffsets[i - 1] as number), 'offsets strictly increasing at ' + i);
   }
@@ -83,7 +83,8 @@ test('refraction: published coefficients, nine ladder points, provenance', () =>
   assert.equal(r.points, 5974);
   assert.equal(r.dataStart, '2010-07-18');
   assert.equal(r.dataEnd, '2026-11-24');
-  assert.ok(r.note.includes('back-solved'));
+  assert.ok(r.note.includes('infers') && r.note.includes('better than 0.1%'));
+  assert.ok(PUBLISHED_POWER_LAW.note.includes('secondary sources'));
 });
 
 test('the sets are frozen; the API block is a plain copy with the documented keys', () => {
@@ -135,7 +136,7 @@ test('offsetAt on the 9-point grid: exact at grid points, linear between, clampe
   ps.forEach((p, i) => assert.equal(offsetAt(fit, p), os[i], 'grid point ' + p));
   // halfway between 50 and 75 -> mean of z_50 and z_75; 2% -> a quarter of the way from 1 to 5
   assert.ok(Math.abs(offsetAt(fit, 62.5) - (0.530684 + 0.966844) / 2) < 1e-15);
-  assert.ok(Math.abs(offsetAt(fit, 2) - (-0.05669 + 0.25 * 0.05669)) < 1e-15);
+  assert.ok(Math.abs(offsetAt(fit, 2) - (-0.05665 + 0.25 * 0.05665)) < 1e-15);
   assert.equal(offsetAt(fit, 0.01), os[0], 'clamped below 0.1');
   assert.equal(offsetAt(fit, 99.99), os[8], 'clamped above 99.9');
 });
@@ -175,7 +176,10 @@ test('no other runtime module carries a published coefficient', () => {
   };
   walk(root);
   assert.ok(files.some((f) => f.endsWith('published.js')), 'published.js not found next to the tests');
-  const needles = ['1.0117e-17', '5.82,', '-29.445', '5.722', '0.1968', '1.783144', '0.530684'];
+  // coefficients, and (v0.3.0 review 4) the sets' authors, dates and accuracy wording:
+  // the dashboard fills those from the served block
+  const needles = ['1.0117e-17', '5.82,', '-29.445', '5.722', '0.1968', '1.783144', '0.530684',
+    'Santostasi', '24 Nov 2026', '2026-11-24', 'better than 0.1%', '0.05%', '0.07%'];
   for (const f of files) {
     if (f.endsWith(join('', 'published.js')) && dirname(f) === root) continue;
     const src = readFileSync(f, 'utf8');

@@ -867,7 +867,7 @@ test("Published power law: only the published trend's numbers, every fit-only ti
   // no live-fitted number anywhere in the tiles (live: n 5.62, a -16.27, r2 0.96, sigma 0.3, fair $150000, quantile 9.7)
   const tiles = READOUT_IDS.map((id) => b.el(id).textContent).join(" | ");
   for (const live of ["5.62", "-16.270", "0.9600", "0.3000", "$150000", "9.7%", "-58"]) assert.ok(!tiles.includes(live), "live value " + live + " leaked: " + tiles);
-  assert.equal(b.el("bandModeNote").textContent, "Power law · published trend (Santostasi) — bands are not published");
+  assert.equal(b.el("bandModeNote").textContent, "Power law · published trend (Giovanni Santostasi) — bands are not published");
   // milestones from the published trend; the fit checks hidden with a note
   for (const y of [2030, 2035, 2040, 2045]) assert.equal(b.el("ms_" + y).textContent, usd(pubPlUsd(Date.UTC(y, 0, 1))), "Jan 1 " + y);
   const tc = (usdLevel: number): string => new Date(Date.UTC(2009, 0, 3) + Math.round(Math.pow(10, (Math.log10(usdLevel) - PUBLISHED_POWER_LAW.a) / PUBLISHED_POWER_LAW.n)) * 86400000).toISOString().slice(0, 10);
@@ -908,13 +908,18 @@ test("Published power law: the explainer and the help popovers describe the publ
   const vh = (help("valuesSwitch") as string[]).join(" ");
   assert.ok(vh.includes("1.0117e-17") && vh.includes("^5.82"), "the formula is built from the served block: " + vh);
   assert.ok(vh.includes("24 Nov 2026") && vh.includes("b1 = 5.722") && vh.includes("c = 0.1968"), vh);
-  assert.ok(/secondary sources/.test(vh) && /infers/.test(vh) && /neither is financial advice/.test(vh), vh);
+  assert.ok(/secondary sources/.test(vh) && /inferred by the app/.test(vh) && /neither is financial advice/.test(vh), vh);
   assert.match(String(help("quantile")), /^Not available with published values/);
   assert.match(String(help("exponentN")), /published exponent/);
   // the shell carries the published explainer wording on the paragraphs it replaces
   const pubParas = DASHBOARD_HTML.match(/<p data-pub="[^"]+">/g) || [];
-  assert.equal(pubParas.length, 3, "two power-law paragraphs and one Refraction paragraph");
-  assert.ok(DASHBOARD_HTML.includes("Giovanni Santostasi") && DASHBOARD_HTML.includes("inferred from his tables"));
+  assert.equal(pubParas.length, 4, "three power-law paragraphs and one Refraction paragraph");
+  assert.equal((DASHBOARD_HTML.match(/ data-pubrf="/g) || []).length, 2, "Refraction Caveats and the year-table footer");
+  // names and dates are filled from the served block, never written into the shell
+  for (const n of ["Santostasi", "24 Nov 2026", "2026-11-24"]) assert.ok(!DASHBOARD_HTML.includes(n), "shell carries " + n);
+  assert.ok(DASHBOARD_HTML.includes("%PLSRC%") && DASHBOARD_HTML.includes("%RFDATE%"));
+  assert.ok(vh.includes("Source note: " + PUB_BLOCK.powerLaw.note) && vh.includes("Source note: " + PUB_BLOCK.refraction.note), "notes shown");
+  assert.ok(/commonly attributed to Giovanni Santostasi/.test(vh) && /different data and a different method/.test(vh) && !/lands a little lower/.test(vh), vh);
   // the client strings keep no copy of the published coefficients
   for (const n of ["1.0117", "5.82", "5.722", "0.1968", "-29.445", "1.783144"]) {
     assert.ok(!APP_JS.includes(n) && !CHART_JS.includes(n) && !DASHBOARD_HTML.replace(APP_JS, "").replace(CHART_JS, "").includes(n), "client carries " + n);
@@ -935,7 +940,7 @@ test("Published Refraction: the page runs on the published set; Today equals /ap
   assert.equal(b.el("ro_A_sub").textContent, "published, 24 Nov 2026 — not refit");
   assert.equal(b.el("ro_r2_sub").textContent, "published, 24 Nov 2026 — not refit");
   assert.equal(b.el("ro_days").textContent, NOW_H.toLocaleString("en-US"), "heights still come from the status block");
-  assert.equal(b.el("bandModeNote").textContent, "Refraction · published values (Plan C, 24 Nov 2026)");
+  assert.equal(b.el("bandModeNote").textContent, "Refraction · published coefficients (Plan C, 24 Nov 2026) — line positions inferred");
   // the staleness chip and "fit through" wording do not apply (staleDays is 139 here)
   assert.equal(b.el("rfStaleChip").style.display, "none");
   assert.equal(b.el("pubChip").style.display, "");
@@ -981,7 +986,10 @@ test("CSV in Published mode: names carry 'published' (and the set's date); heade
   // the power-law builder on the published payload: Year, Actual close, Trend
   const pubPayload = { a: PUBLISHED_POWER_LAW.a, n: PUBLISHED_POWER_LAW.n, bandMode: "published", bandOffsets: {} };
   const lines = plCsv(pubPayload, PRICE_ROWS, NO_HOLD, 2045).slice(1).split("\r\n");
-  assert.equal(lines[0], "Year,Actual close,Trend");
+  assert.equal(lines[0], "Year,Actual close,Trend");   // a bare payload (no published flag): the v0.1.5 label
+  const flagged = plCsv({ ...pubPayload, published: true }, PRICE_ROWS, NO_HOLD, 2045).slice(1).split("\r\n");
+  assert.equal(flagged[0], "Year,Actual close,Published trend");
+  assert.equal(plCsv({ ...pubPayload, published: true }, PRICE_ROWS, HOLD_2, 2045).slice(1).split("\r\n")[0], "Year,BTC held,Actual value,Published trend value");
   assert.equal((lines.find((l) => l.startsWith("2030,")) as string).split(",")[2], pubPlUsd(Date.UTC(2030, 11, 31)).toFixed(2));
   assert.equal(plCsv(pubPayload, PRICE_ROWS, HOLD_2, 2045).slice(1).split("\r\n")[0], "Year,BTC held,Actual value,Trend value");
   // the Refraction builder on the published set: the live header, published values
@@ -1090,4 +1098,57 @@ test("chart: Published Refraction draws the nine-point set like the live ladder;
 
 test("chart: the tooltip shows no quantile for the published trend (no bands to rank against)", () => {
   assert.ok(CHART_JS.includes('if (typeof xs[k] !== "number" || !isFinite(xs[k])) return NaN;'));
+});
+
+
+test("review fixes: clamped grid percentiles read as bounds; Published wording on the tile, Caveats and footer", async () => {
+  const b = await boot({ model: "refraction", fitSource: "published" });
+  // the last-close tile subtitle says it is an estimate
+  assert.ok(b.el("pctTableStats").innerHTML.includes("estimated, between the published lines"));
+  // a spot far below the floor / above the top: bounds, not "≈0.1%" / "≈99.9%"
+  for (const [pct, want] of [[0.1, "<0.1%"], [99.9, ">99.9%"], [42.25, "≈42.3%"]] as const) {
+    const b2 = await bootWithPubStatus({ ...STATUS_PUB.refraction, percentile: pct });
+    assert.equal(b2.el("ro_quantile").textContent, want);
+  }
+  assert.ok(CHART_JS.includes('q <= 0.1 ? "<0.1%" : (q >= 99.9 ? ">99.9%"'));
+  // Live, exact percentiles are untouched (no ≈, no bound)
+  const live = await boot({ model: "refraction", statusRf: { percentile: 0.1 } });
+  assert.equal(live.el("ro_quantile").textContent, "0.1%");
+});
+
+async function bootWithPubStatus(rf: Record<string, unknown>): Promise<Boot> {
+  const saved = STATUS_PUB.refraction;
+  (STATUS_PUB as { refraction: Record<string, unknown> }).refraction = rf;
+  try { return await boot({ model: "refraction", fitSource: "published" }); } finally { (STATUS_PUB as { refraction: unknown }).refraction = saved; }
+}
+
+test("review fixes: a malformed asOf is treated as undated (text and file name)", async () => {
+  const RFc = loadRF();
+  assert.ok(RFc.readFit({ ...PUB_BLOCK.refraction, asOf: "x/../b" }), "the set itself stays usable");
+  const saved = PUB_BLOCK.refraction.asOf;
+  (PUB_BLOCK.refraction as { asOf: string }).asOf = "../../b_x";
+  try {
+    const b = await boot({ model: "refraction", fitSource: "published" });
+    assert.equal(b.app.values && (b.app.values as () => string)(), "published");
+    assert.equal(b.el("bandModeNote").textContent, "Refraction · published coefficients (Plan C) — line positions inferred");
+    assert.equal(b.el("ro_A_sub").textContent, "published — not refit");
+    assert.ok(!((b.app.help as (k: string) => string[])("valuesSwitch").join(" ").includes("..")));
+  } finally {
+    (PUB_BLOCK.refraction as { asOf: string }).asOf = saved;
+  }
+});
+
+test("review fixes: a Settings save answered while a Values PUT is pending keeps the pending value", async () => {
+  const b = await boot({ model: "powerLaw", gatePuts: true });
+  click(b, "values_published"); await b.flush();
+  // submit the settings form (another field) while the pill PUT is unanswered
+  b.el("cfg_refitIntervalHours").value = "6"; b.el("cfg_spotPollMinutes").value = "5"; b.el("cfg_projectionEndYear").value = "2045";
+  b.el("cfg_bandMode").value = "fullSample"; b.el("cfg_sourceMode").value = "auto";
+  for (const h of b.el("settingsForm").listeners.submit ?? []) h({ preventDefault() {} });
+  await b.flush();
+  b.release(1); await b.flush();                  // the save reply still carries fitSource "live"
+  assert.equal(valuesOf(b), "published", "the save reply flipped the page back");
+  b.release(0); await b.flush();
+  assert.equal(valuesOf(b), "published");
+  assert.equal(b.settings.fitSource, "published");
 });

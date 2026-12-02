@@ -274,10 +274,10 @@ published block (an older server), the Published option is disabled and the page
 with `alpha = 5/4`, the model-definition constant the engine also uses. He does not publish where each
 percentile line sits, so the nine line offsets are back-solved by this app from his published tables for the
 closes of 24 and 25 Nov 2026 - they are implied by his tables, not published by him. In order of the lines
-0.1 / 1 / 5 / 15 / 25 / 50 / 75 / 95 / 99.9 % they are `-0.088311`, `-0.05669`, `0` (the 5% line is the
-anchor), `0.1141`, `0.213687`, `0.530684`, `0.966844`, `1.441771`, `1.783144`. The 1% and 15% values are each
-taken from a single cell of the 24 Nov table; the other seven are solved with the coefficients pinned at the
-rounded values above.
+0.1 / 1 / 5 / 15 / 25 / 50 / 75 / 95 / 99.9 % they are `-0.088311`, `-0.05665`, `0` (the 5% line is the
+anchor), `0.1141`, `0.213687`, `0.530684`, `0.966844`, `1.441771`, `1.783144`. The 15% value is taken from a
+single row of the 24 Nov table; the others are solved with the coefficients pinned at the rounded values
+above (the 1% value from the table's single 1% cell).
 
 **Published power law.** Giovanni Santostasi's fixed trend formula, `price = 1.0117e-17 x (days since
 2009-01-03)^5.82`, i.e. `n = 5.82` and `a = log10(1.0117e-17)` in this app's convention `log10(price) = a +
@@ -300,12 +300,12 @@ offset between them, and is marked with "≈". The "fit is N days behind" chip d
 mode, since a published set is not refit.
 
 **Measured accuracy.** `src/published.ts` and its test (`src/published.test.ts`) check that the published
-Refraction set, evaluated through the engine's own evaluators, reproduces the author's published 25 Nov 2026
-table (28 cells) to within **0.07%** at the heights used by the golden fixture (the test asserts a relative
-error of at most 7e-4; the comment in `src/published.ts` puts the worst cell at 0.06%). With the block
-heights re-solved alongside the pinned coefficients every cell is within 0.01% (asserted at 1e-4), and the
-single-cell 1% and 15% offsets reproduce their 24 Nov cells to within 0.07%. That is agreement with his
-tables for these two closes, not a statement about how his model will behave later.
+Refraction set, evaluated through the engine's own evaluators, reproduces the author's published tables to
+**better than 0.1%**. At the block heights his tables imply, the worst of the 28 cells of his 25 Nov 2026
+table is off by 0.008% (asserted at 1e-4); at nearby heights, such as those of the golden fixture, the worst
+cell is 0.06-0.07% (asserted at 7e-4), and the 1% and 15% lines reproduce their 24 Nov cells within the same
+bound. That is agreement with his tables for these two closes, not a statement about how his model will
+behave later.
 
 ## Data sources
 
@@ -550,7 +550,7 @@ this app tries to surface these caveats rather than bury them:
   below it), but a model that has not yet failed is not a model that has been shown right.
 - **Published values: the Refraction offsets are inferred, not published.** The author publishes the
   coefficients but not where each percentile line sits; the nine offsets in Published mode are back-solved
-  from his tables for two closes and reproduce them to within 0.07% (see above), not exactly. A percentile
+  from his tables for two closes and reproduce them to better than 0.1% (see above), not exactly. A percentile
   read between the nine lines is an estimate. The set is a snapshot of one day (24 Nov 2026) and does not
   update with the chain.
 - **Published values: the power-law constants are unverified at the source.** `1.0117e-17` and `5.82` are the

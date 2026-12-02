@@ -45,7 +45,7 @@ releaseNotes: |
   daily close of 24 November 2026. He does not publish where each percentile line sits, so the nine
   line offsets are back-solved by this app from his published tables for the closes of 24 and 25
   November 2026; they are implied by his tables, not published by him. With them the lines reproduce
-  his 25 November table to within a small fraction of a percent, and a percentile read between the
+  his 25 November table to better than 0.1%, and a percentile read between the
   nine lines is an estimate, marked with a tilde-equals sign. For the power law, Published uses
   Giovanni Santostasi's fixed trend formula, price = 1.0117e-17 x (days since 2009-01-03)^5.82, in
   the form it is commonly quoted; the app took it from secondary sources and did not confirm it on

@@ -568,7 +568,8 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
         }
         var q = hi ? RF.percentileOf(rf, hi.h, pricePt.v) : NaN;
         // grid inverse: an approximation of the server's exact percentile (U7)
-        if (isFinite(q)) rows.push(row("Percentile", "≈" + q.toFixed(1) + "%", C.axis));
+        // at the grid's ends the estimate is a bound (v0.3.0 review 5)
+        if (isFinite(q)) rows.push(row("Percentile", q <= 0.1 ? "<0.1%" : (q >= 99.9 ? ">99.9%" : "≈" + q.toFixed(1) + "%"), C.axis));
       }
       var items = [], vi;
       for (vi = 0; vi < RF_LINES.length; vi++) {

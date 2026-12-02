@@ -26,15 +26,15 @@
  *     constant, the same REFRACTION_ALPHA the engine uses).
  * He does NOT publish where each percentile line sits. The nine line offsets below
  * are back-solved from his published tables for the closes of 24 and 25 Nov 2026:
- *   - 0.1, 25, 50, 75, 95, 99.9: the values re-solved with the coefficients PINNED at
- *     the published 3-4 decimal roundings above, so the set is self-consistent with
- *     those rounded coefficients;
- *   - 1 and 15: single-cell values (d_1 from one cell of the 24 Nov table, z_15 from
- *     that table's 15th-percentile row);
+ *   - 0.1, 1, 25, 50, 75, 95, 99.9: the values re-solved with the coefficients PINNED
+ *     at the published 3-4 decimal roundings above, so the set is self-consistent with
+ *     those rounded coefficients (d_1 from the single 1% cell of the 24 Nov table);
+ *   - 15: a single-row value (z_15 from that table's 15th-percentile row);
  *   - 5: exactly 0 — the 5% line IS the anchor.
- * With these rounded coefficients the lines reproduce his published 25 Nov table to
- * within about 0.05% (worst cell 0.06% at the golden fixture's heights; 0.008% at the
- * heights re-solved alongside the pinned values — see src/published.test.ts).
+ * With these rounded coefficients the lines reproduce his published tables to better
+ * than 0.1%: worst cell 0.008% at the block heights his tables imply (re-solved
+ * alongside the pinned values), 0.06-0.07% at nearby heights such as the golden
+ * fixture's (see src/published.test.ts).
  * The set has the shape the engine's evaluators read (b0, b1, c, alpha and a grid of
  * percentiles with their offsets), but its grid is just the nine drawn ladder points,
  * so a percentile read between them (percentileOf) is a linear-in-offset estimate.
@@ -81,8 +81,8 @@ export const PUBLISHED_POWER_LAW: Readonly<PublishedPowerLaw> = deepFreeze({
   source: 'Giovanni Santostasi',
   asOf: null,
   note:
-    'Trend formula price = 1.0117e-17 x (days since 2009-01-03)^5.82 as commonly quoted (secondary sources); ' +
-    'no percentile bands are published with it.',
+    'The trend formula commonly attributed to Giovanni Santostasi, price = 1.0117e-17 x (days since 2009-01-03)^5.82, ' +
+    'as quoted in secondary sources (not confirmed on his own page). It is a trend only: no percentile bands come with it.',
 });
 
 /** Plan C's Refraction set for the 24 Nov 2026 close (offsets back-solved; see the header). */
@@ -93,15 +93,15 @@ export const PUBLISHED_REFRACTION: Readonly<PublishedRefraction> = deepFreeze({
   alpha: 1.25,
   gridPcts: [0.1, 1, 5, 15, 25, 50, 75, 95, 99.9],
   //            d_0.1      d_1     anchor  z_15     z_25      z_50      z_75      z_95      z_99.9
-  gridOffsets: [-0.088311, -0.05669, 0, 0.1141, 0.213687, 0.530684, 0.966844, 1.441771, 1.783144],
+  gridOffsets: [-0.088311, -0.05665, 0, 0.1141, 0.213687, 0.530684, 0.966844, 1.441771, 1.783144],
   points: 5974,
   dataStart: '2010-07-18',
   dataEnd: '2026-11-24',
   source: 'Plan C',
   asOf: '2026-11-24',
   note:
-    'Coefficients as published with the 24 Nov 2026 tables; the nine line offsets are not published ' +
-    'and are back-solved from those tables.',
+    'Coefficients as published with his tables for the 24 Nov 2026 close. The positions of the nine lines are not ' +
+    'published: the app infers them from those tables, which the lines then reproduce to better than 0.1%.',
 });
 
 /**

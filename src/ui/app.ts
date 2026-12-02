@@ -279,7 +279,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // (the published trend, no bands). All null when the server sends no block.
   var pubPl = null, rfPub = null, pubModel = null;
   var appliedPub = false;          // whether the page was last laid out for published values
-  var appliedPlPub = false;        // ... and for the published power law (its band controls are off)
+  var appliedPlPub = false;
+  var appliedPubRf = { on: false, pub: false };  // last layout the data-pubrf wording was applied for        // ... and for the published power law (its band controls are off)
   var appliedMode = null;          // the mode the page was last laid out for
   var rfMilestoneCache = null;     // { key, jan:{year:usd}, oneM, hundredK }
   var lastEvents = [];             // the activity list, read by rfFitFailed()
@@ -975,7 +976,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (mode) header.push("BTC held");
     header.push(mode ? "Actual value" : "Actual close");
     for (i = 0; i < present.length; i++) header.push(mode ? (present[i].label + " value") : present[i].label);
-    header.push(mode ? "Trend value" : "Trend");
+    // (v0.3.0) a published-trend export says so in its own header, not just its name
+    var trendLbl = (m && m.published === true) ? "Published trend" : "Trend";
+    header.push(mode ? trendLbl + " value" : trendLbl);
     var lines = [header.join(",")];
     for (var y = 2010; y <= endYear; y++) {
       var dec31 = Date.UTC(y, 11, 31);
@@ -1058,9 +1061,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     pubPl = null; rfPub = null; pubModel = null;
     if (!pl || !isNum(pl.a) || !isNum(pl.n)) return;
     var rf = RF.readFit(rr);
-    if (!rf || typeof rr.asOf !== "string") return;
-    rf.source = String(rr.source || ""); rf.asOf = rr.asOf; rf.note = String(rr.note || "");
-    pubPl = { a: pl.a, n: pl.n, source: String(pl.source || ""), asOf: typeof pl.asOf === "string" ? pl.asOf : null, note: String(pl.note || "") };
+    if (!rf) return;
+    rf.source = String(rr.source || ""); rf.asOf = isoOrNull(rr.asOf); rf.note = String(rr.note || "");
+    pubPl = { a: pl.a, n: pl.n, source: String(pl.source || ""), asOf: isoOrNull(pl.asOf), note: String(pl.note || "") };
     rfPub = rf;
     // The power-law payload for Published mode: the published trend and NO bands (none
     // are published), with the live record's non-fit fields (sample start, projection)
@@ -1071,6 +1074,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       milestones: pubMilestones(pl.a, pl.n)
     };
   }
+  // A set's date is used (in text and in a file name) only when it is a real
+  // YYYY-MM-DD date; anything else counts as undated.
+  function isoOrNull(v) { return (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && isNum(RF.dayMs(v))) ? v : null; }
   function pubReady() { return !!(pubPl && rfPub && pubModel); }
   function wantPub() { return !!(settingsCache && settingsCache.fitSource === "published"); }
   function pubActive() { return wantPub() && pubReady(); }
@@ -1083,7 +1089,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (!lastModel) return "Loading the model…";
     return "Not available: this app server does not provide published values (it predates them), so the page shows the live refit.";
   }
-  // "2026-11-24" -> "24 Nov 2026"
+  // "YYYY-MM-DD" -> "D Mon YYYY"
   var MONTHS3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function fmtAsOf(iso) {
     var ms = RF.dayMs(iso);
@@ -1091,7 +1097,14 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     var d = new Date(ms);
     return d.getUTCDate() + " " + MONTHS3[d.getUTCMonth()] + " " + d.getUTCFullYear();
   }
-  function pubSubLine() { return "published, " + fmtAsOf(rfPub.asOf) + " — not refit"; }
+  function pubSubLine() { return "published" + (rfPub.asOf ? ", " + fmtAsOf(rfPub.asOf) : "") + " — not refit"; }
+  // Published wording that names the sets' authors or dates takes them from the block
+  // the server sent (v0.3.0 review 4): %PLSRC% / %RFSRC% / %RFDATE% in shell strings.
+  function fillPub(t) {
+    return String(t).split("%PLSRC%").join(pubPl ? pubPl.source : "")
+      .split("%RFSRC%").join(rfPub ? rfPub.source : "")
+      .split("%RFDATE%").join(rfPub && rfPub.asOf ? fmtAsOf(rfPub.asOf) : "its publication date");
+  }
   // /api/status.published.refraction as a "now" block for the Refraction paths; the
   // fields only a fit has (its own last close, staleness) are null, and every
   // percentile is the grid estimate.
@@ -1156,7 +1169,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     setText("ro_n", fmtN(pubPl.n));
     pubText("ro_n_sub", "published — fixed");
     setText("ro_A", "10^" + Number(pubPl.a).toFixed(3));
-    pubText("ro_A_sub", "A = " + Math.pow(10, pubPl.a).toExponential(3) + " · published");
+    pubText("ro_A_sub", "A = " + Math.pow(10, pubPl.a).toExponential(4) + " · published");
     setText("ro_r2", "—");
     pubText("ro_r2_sub", PUB_NOT_PUBLISHED);
     setText("ro_sigma", "—");
@@ -1164,7 +1177,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   // Corner note, milestones and the (hidden) fit checks for the published power law.
   function renderModelPub() {
-    setText("bandModeNote", "Power law · published trend (Santostasi) — bands are not published");
+    setText("bandModeNote", "Power law · published trend (" + pubPl.source + ") — bands are not published");
     renderMilestones(pubModel.milestones);
     setHtml("falsifiability", '<span class="pub-note">The fit checks (n in [5,7], R² healthy, above floor) test the live refit, so they are hidden while published values are shown.</span>');
   }
@@ -1224,7 +1237,13 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   function usdBoth(v) {
     return '<span class="usd-full">' + esc(fmtUsdFull(v)) + '</span><span class="usd-abbr">' + esc(fmtUSD(v)) + "</span>";
   }
-  function fmtPctile(p, approx) { return isNum(p) ? (approx ? "≈" : "") + Number(p).toFixed(1) + "%" : "—"; }
+  // (v0.3.0 review 5) a grid estimate at the grid's ends is a bound, not a value
+  function fmtPctile(p, approx) {
+    if (!isNum(p)) return "—";
+    if (approx && p <= 0.1) return "<0.1%";
+    if (approx && p >= 99.9) return ">99.9%";
+    return (approx ? "≈" : "") + Number(p).toFixed(1) + "%";
+  }
 
   // The Refraction "now" block: /api/status.refraction when the server sent one,
   // else the same numbers evaluated here at the live tip (or projected height).
@@ -1300,7 +1319,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     }
     if (!on) return;
     if (pub) {
-      setText("bandModeNote", "Refraction · published values (" + rfPub.source + ", " + fmtAsOf(rfPub.asOf) + ")");
+      setText("bandModeNote", "Refraction · published coefficients (" + rfPub.source + (rfPub.asOf ? ", " + fmtAsOf(rfPub.asOf) : "") + ") — line positions inferred");
       setText("rfExplainSources", "The published lines were fitted by the author on Coin Metrics daily closes; the app only evaluates them, so its own price series does not move them. ");
       return;
     }
@@ -1570,7 +1589,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     var tile = function (l, v, sub) { return '<div class="mstile"><div class="l">' + l + '</div><div class="v">' + v + '</div><div class="s">' + sub + "</div></div>"; };
     setHtml("pctTableStats", lc ?
       tile("Last daily close", usdBoth(lc.usd), esc(lc.date) + esc(staleSuffix(isNum(stale) ? stale : 0)) + " · block " + esc(fmtInt(Math.round(lc.h))) + (lc.est ? " est." : "")) +
-      tile("Its percentile", esc(fmtPctile(lc.pct, lc.approx)), "share of all days that closed lower") +
+      tile("Its percentile", esc(fmtPctile(lc.pct, lc.approx)), pubActive() ? "estimated, between the published lines" : "share of all days that closed lower") +
       tile("Fair value then", usdBoth(lc.fair), "50% line at that close") : "");
     setText("pctTableFoot", "Today is block " + fmtInt(Math.round(now.heightNow)) + (now.heightIsLive ? " (live chain tip)" : " (estimated)") +
       ". Each horizon adds 144 blocks per calendar day to the same date that many years later, so those heights are projections." +
@@ -1776,7 +1795,19 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.liveText === undefined) el.liveText = el.textContent;
-      el.textContent = on ? el.getAttribute("data-pub") : el.liveText;
+      el.textContent = on ? fillPub(el.getAttribute("data-pub")) : el.liveText;
+    }
+  }
+  // Published + Refraction wording (data-pubrf) on elements that also carry data-rf:
+  // written through pubText, so restorePubTexts() puts back exactly what the
+  // Refraction swap had shown before any later swap runs.
+  function applyPubRfText() {
+    if (!document.querySelectorAll) return;
+    var els = document.querySelectorAll("[data-pubrf]");
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (e.pubOrig === undefined) { e.pubOrig = e.textContent; pubTouched.push(e); }
+      e.textContent = fillPub(e.getAttribute("data-pubrf"));
     }
   }
 
@@ -1810,6 +1841,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       rfMilestoneCache = null;
       if (infoOpenBtn) closeInfo();
     }
+    if ((on !== appliedPubRf.on || pub !== appliedPubRf.pub) && on && pub) applyPubRfText();
+    appliedPubRf = { on: on, pub: pub };
     // the published power law has no bands: their controls are disabled with the reason
     var plPub = pub && !on;
     if (plPub !== appliedPlPub) { appliedPlPub = plPub; markPubControls(plPub); }
@@ -2269,7 +2302,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
         var res = await apiPut("/api/settings", payload);
         unbusy(btn, old);
         if (res.ok) {
-          settingsCache = res.data || payload;
+          adoptSettings(res.data || payload, null);
           // the select may have changed a switch's setting: what the server now holds
           // is what a later pill click must compare against
           for (var si = 0; si < SWITCHES.length; si++) {
@@ -2432,49 +2465,54 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // differently there. The sentences that name the published numbers are built from
   // the block the server sent (valuesHelp), so the page keeps no copy of them.
   HELP.valuesSwitch = [
-    "Chooses where the numbers on this page come from. Live refit: the app fits each model to its own price and block-height data at every update, so the lines move a little as new days arrive. Published: the fixed numbers each model's author has put out. They are frozen - they do not move when the app refits.",
-    "Why the two differ: the live refit keeps learning from every new daily close, while a published set is a snapshot taken on one day, and the authors' own later refits drift away from it too. For the power law the app also fits a different price history than the author used, so its exponent lands a little lower. Neither is a forecast, and neither is financial advice.",
-    "The choice is saved in the app's settings, like the model switch, so it follows you to every device. Switching never refits anything."
+    "Chooses where the numbers on this page come from. Live refit: the app fits each model to its own price and block-height data at every update, so the lines move a little as new days arrive. Published: fixed numbers from outside the app - the power law's trend formula as it is commonly quoted, and the Refraction coefficients from its author's tables. They are frozen: they do not move when the app refits.",
+    "Why the two differ, Refraction: the published set is a snapshot of the author's fit for one day's close, while the live refit is redone at every update on the app's own data, so the two drift apart as new days arrive.",
+    "Why the two differ, power law: the published trend is a fixed formula, while the live trend is an ordinary fit to the app's own price history - different data and a different method, so their numbers differ.",
+    "Neither is a forecast, and neither is financial advice. The choice is saved in the app's settings, like the model switch, so it follows you to every device. Switching never refits anything."
   ];
-  HELP.fitSource = "Which numbers the page shows: the app's own Live refit (fitted at every update), or the Published values each model's author has put out, which never change. The same switch sits above the chart; changing it never starts a refit.";
+  HELP.fitSource = "Which numbers the page shows: the app's own Live refit (fitted at every update), or Published values from outside the app, which never change. The same switch sits above the chart; changing it never starts a refit.";
+  // The popover for the Values switch: the general paragraphs, and for each published
+  // set what it is - built from the served block, including its own note.
   function valuesHelp() {
     var out = HELP.valuesSwitch.slice(0, 1);
     if (pubReady()) {
-      out.push("Power law: " + pubPl.source + "'s fixed trend, price = " + Math.pow(10, pubPl.a).toExponential(4) + " x (days since 3 Jan 2009)^" + pubPl.n +
-        ", in the form it is commonly quoted (the app took it from secondary sources). No percentile bands are published with it, so in this mode only the trend line is drawn.");
-      out.push("Refraction: " + rfPub.source + "'s anchor and decay numbers as published with his tables for the daily close of " + fmtAsOf(rfPub.asOf) +
-        " (b1 = " + rfPub.b1 + ", c = " + rfPub.c + "). He does not state where each percentile line sits; the app infers those positions from his published tables, which these values reproduce to within about 0.05%. Percentiles read between the nine lines are estimates, marked with ≈.");
+      out.push("Power law: the trend formula commonly attributed to " + pubPl.source + ", price = " + Math.pow(10, pubPl.a).toExponential(4) + " x (days since 3 Jan 2009)^" + pubPl.n +
+        ", as quoted in secondary sources. No percentile bands come with it, so in this mode only the trend line is drawn.");
+      if (pubPl.note) out.push("Source note: " + pubPl.note);
+      out.push("Refraction: " + rfPub.source + "'s anchor and decay coefficients as published with his tables" + (rfPub.asOf ? " for the daily close of " + fmtAsOf(rfPub.asOf) : "") +
+        " (b1 = " + rfPub.b1 + ", c = " + rfPub.c + "). The nine lines are implied by those tables: he does not state where each one sits, so their positions are inferred by the app. Percentiles read between the nine lines are estimates, marked with ≈.");
+      if (rfPub.note) out.push("Source note: " + rfPub.note);
     }
     return out.concat(HELP.valuesSwitch.slice(1));
   }
   var HELP_PUB_PL = {
-    fairValue: "The published power-law trend at today's date: the author's fixed formula, A x t^n with t = days since genesis, evaluated for today. It does not move when the app refits.",
+    fairValue: "The published power-law trend at today's date: the fixed formula as it is commonly quoted, A x t^n with t = days since genesis, evaluated for today. It does not move when the app refits.",
     deviation: "How far the live price sits from the published trend today: (spot - trend) / trend. Negative means price is below the published trend; positive means above.",
-    quantile: "Not available with published values: the power law's author publishes the trend only, with no percentile bands, so there is nothing to rank today's price against. Switch Values to Live refit for the app's own bands.",
-    exponentN: "The published exponent n - how steeply the trend climbs with time in the author's fixed formula. It never changes here; the app's own estimate is shown under Live refit.",
-    coeffA: "The published scale constant A of the author's formula, shown as 10^a. Fixed: it does not move when the app refits.",
+    quantile: "Not available with published values: the published formula is a trend only, with no percentile bands, so there is nothing to rank today's price against. Switch Values to Live refit for the app's own bands.",
+    exponentN: "The published exponent n - how steeply the trend climbs with time in the fixed formula as it is commonly quoted. It never changes here; the app's own estimate is shown under Live refit.",
+    coeffA: "The published scale constant A of the fixed formula as it is commonly quoted, shown as 10^a. Fixed: it does not move when the app refits.",
     r2: "R² measures how well a fit matches the price history. It belongs to the app's live refit, not to the published formula, so it is not shown here.",
     sigma: "The typical spread of prices around the trend comes from the live refit's leftovers; the published formula does not come with one, so it is not shown here.",
     yearEndTable: [
       "December 31st values for every year: past years show the actual closing price; every year shows where the published power-law trend sits on that date. The published formula is a trend only, so the percentile columns of the live table are not shown. Years past ~2040 are shown faded.",
       "My holdings mode works as usual: it multiplies your holdings by the actual close and by the published trend for each year. The amounts are stored only on your Umbrel. This is a what-if illustration, not financial advice.",
       "The actual value is tinted green when the year finished at or above the published trend, red when below; for the year in progress the comparison uses the trend at the date of the latest close.",
-      "Export CSV downloads this table - Year, actual close and the published trend - with full-precision numbers; its file name says it holds published values."
+      "Export CSV downloads this table - Year, actual close and the published trend - with full-precision numbers; its file name and its trend column say it holds published values."
     ]
   };
   var HELP_PUB_RF = {
-    quantile: "Where the live price sits among the author's nine published lines at today's height. It is read between the lines, so it is an estimate (marked ≈): the author publishes the lines, not the full ladder behind them.",
+    quantile: "Where the live price sits among the nine lines implied by the author's published tables (positions inferred by the app) at today's height. It is read between the lines, so it is an estimate (marked ≈), shown as <0.1% or >99.9% beyond the outermost lines.",
     coeffA: "The published anchor exponent b1: how steeply the 5% anchor line, A = 10^b0 x height^b1, climbs as blocks are mined. It is the author's number for his tables and does not move when the app refits.",
     r2: "The published decay rate c: how quickly the lines above the anchor bend toward it as the chain grows (each upper line's reach is multiplied by S = 1 - tanh(c x height / 200,000)^1.25). It is the author's number and does not move when the app refits.",
     pctTable: [
-      "Each published Refraction line's price today and at the same date one, three and five years from now. 'Today' uses the current block height; each horizon adds 144 blocks per calendar day, so those heights - and everything evaluated at them - are projections.",
-      "The lines are the author's published values, not the app's refit, so they do not change at updates. The percentile of the last close is read between his nine lines and is therefore an estimate (≈). Not financial advice."
+      "Each line's price today and at the same date one, three and five years from now, for the lines implied by the author's published tables (positions inferred by the app). 'Today' uses the current block height; each horizon adds 144 blocks per calendar day, so those heights - and everything evaluated at them - are projections.",
+      "These are frozen published values, not the app's refit, so they do not change at updates. The percentile of the last close is read between the nine lines and is therefore an estimate (≈). Not financial advice."
     ],
     yearEndTable: [
-      "December 31st values for every year: past years show the actual closing price; every year shows where the author's published Refraction lines sit at that date's block height - the stored height for past years, a projection at 144 blocks per day for future ones. These are his fixed values; they do not move when the app refits.",
+      "December 31st values for every year: past years show the actual closing price; every year shows where the lines implied by the author's published tables (positions inferred by the app) sit at that date's block height - the stored height for past years, a projection at 144 blocks per day for future ones. They are frozen: they do not move when the app refits.",
       "My holdings mode multiplies your holdings by each line's price for that year; past years use the actual closing price. The amounts are stored only on your Umbrel. This is a what-if illustration, not financial advice.",
       "The actual value is tinted green when the year finished at or above the published 50% line, red when below.",
-      "Export CSV downloads this table with every published line (0.1% to 99.9%) and the block height used for each year; its file name says it holds published values and their date."
+      "Export CSV downloads this table with every line (0.1% to 99.9%) and the block height used for each year; its file name says it holds published values and their date."
     ]
   };
   function helpBody(key) {
