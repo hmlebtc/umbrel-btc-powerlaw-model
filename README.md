@@ -20,7 +20,9 @@ on X), which measures time in blocks mined instead of calendar days and draws a 
 toward a fixed anchor line as the chain grows. A **Model: Power law | Refraction** switch on the chart flips the
 whole page between the two; power-law mode is unchanged from v0.1.8. See [The Refraction model](#the-refraction-model). Since v0.3.0 a
 **Values: Live refit | Published** switch next to it chooses between the app's own refit (the default) and
-the models' published constants; see [Live and published values](#live-and-published-values).
+the models' published constants; see [Live and published values](#live-and-published-values). Since v0.4.0
+the Refraction view (Live refit) adds a record-low line and a walk-forward stress line under the 0.1% floor;
+see [Record low and stress lines](#record-low-and-stress-lines).
 
 ## The model
 
@@ -252,6 +254,69 @@ Refraction mode the whole page follows the switch:
 Per-line visibility choices for this mode are stored separately from the power-law band choices. The
 chart's data past 2040 is still hatched, but in this mode the note says that the author publishes
 five-year projections and anything further out is extrapolation.
+
+## Record low and stress lines
+
+Since 0.4.0 the Refraction view (Values = Live refit) draws two more lines below the 0.1% floor. Neither
+is a percentile. Both are parallel to the anchor - `log(P / A) = constant`, like the lines below it - and
+both offsets are computed from the data at every refit; no number is hard-coded (`src/published.ts` stays
+the only file with fixed model numbers, and Live mode never reads it).
+
+**Record low.** `dMin` = the smallest residual `r = log(P / A(h))` over every close in the fitted sample,
+i.e. the deepest daily close on record relative to the anchor. The line is `A(h) * 10^dMin`. The app keeps
+the date and USD close that set it. It moves whenever a new record is set.
+
+**Stress (walk-forward breach test).** Exact definition:
+
+- Constants: spacing **30 days**, horizon **365 days**, minimum training **1461 days**
+  (`STRESS_SPACING_DAYS`, `STRESS_HORIZON_DAYS`, `STRESS_MIN_TRAINING_DAYS` in `src/refraction.ts`).
+- `D0` = the date of the first close in the fitted sample. Checkpoints `T_k = D0 + (1461 - 1) + 30k`
+  calendar days, `k = 0, 1, ...`, for every `T_k` strictly before the date of the last close (so each
+  checkpoint has at least one later close). Checkpoints follow calendar dates, not row numbers, so gaps in
+  the series do not shift them.
+- For each `T_k`: the training set is every close dated on or before `T_k`. Only the anchor is fitted on it
+  (the same exact 5th-percentile regression the full fit uses, so it equals the anchor a full fit on that
+  subset would give), and `d01_k` is the type-8 quantile at 0.001 of its residuals. No decay search. A
+  checkpoint whose training set has fewer than 730 closes is skipped.
+- `s_k` = the minimum, over closes `D` with `T_k < date(D) <= T_k + 365 days`, of
+  `log P_D - (b0_k + b1_k * log h_D + d01_k)`. A checkpoint whose horizon runs past the end of the data is
+  kept and uses the closes available.
+- The stress margin is `m = min(0, min_k s_k)`; with no usable checkpoint there is no stress line.
+- The stress offset is relative to the full fit's anchor: `dStress = d(0.1%) + m`, and the line is
+  `A(h) * 10^dStress`. The app keeps `m`, the checkpoint that set it, the date and USD close of the worst
+  observation, the number of checkpoints and the three constants.
+
+In words: the stress line is the 0.1% line lowered by the largest amount by which any past close fell
+under a 0.1% line fitted only on the data before it.
+
+**Example** (computed on Coin Metrics data through 2026-12-06, at block height 979,085): the 0.1% line is
+$53,384; the record low is $42,871 (set by the 2026-12-05 close of $42,835); the stress line is $37,281
+(margin -0.1559 in log10, about 30%, set by the 2015-08-24 close against the line fitted through
+2015-04-13). These numbers move at every refit.
+
+**Where they appear.** On the chart as two dashed, muted lines with their own legend toggles (Record low,
+Stress); as the last two rows of the percentile table; as the last two columns of the year-end table and of
+its CSV export (`Record low`, `Stress`, or `... value` in My holdings mode), so every existing column keeps
+its position; and as two readouts under the floor. Over the API they are additive:
+`/api/model.refraction.recordLow` (`offset`, `date`, `usd`) and `.stress` (`offset`, `margin`,
+`minShortfall`, `checkpointDate`, `worstDate`, `worstUsd`, `checkpoints`, `spacingDays`, `horizonDays`,
+`minTrainingDays`; `null` when no checkpoint is usable), and in `/api/status.refraction` the same two blocks
+plus `recordLowNow` and `stressNow`, evaluated at the same height as `floorNow`.
+
+**Live refit only.** These are this app's own constructs, not numbers the model's author publishes, so with
+Values = Published they are not drawn, tabulated or exported. A `model.json` written by an earlier version
+has neither line; the page leaves them out until the next refit after the update.
+
+**Cost.** About 150 anchor-only fits per refit: roughly 0.3-0.5 s on a desktop CPU (more on a Raspberry Pi).
+The refit runs them in chunks of 10 checkpoints and yields to the event loop between chunks, so the dashboard
+stays responsive. A failure of this test never fails the fit; the stress line is simply omitted.
+
+**Honest caveats.** Both lines are records of what has happened, not guarantees and not forecasts: daily
+closes can go lower than either. The record low is set by a single day. The stress margin is the single
+worst miss over roughly a decade of checkpoints, so one episode (in the example above, August 2015) decides
+it; a different spacing, horizon or training length gives a somewhat different margin, and the three
+constants were chosen, not fitted. Both are recomputed from the app's own data at each refit, so they move
+when the data does.
 
 ## Live and published values
 
@@ -556,6 +621,9 @@ this app tries to surface these caveats rather than bury them:
 - **Published values: the power-law constants are unverified at the source.** `1.0117e-17` and `5.82` are the
   commonly quoted form of Santostasi's formula, taken from secondary sources and not confirmed on the author's
   own page, and the formula is a trend only: no bands, so no percentile, `R²` or `sigma` in that mode.
+- **Refraction: the record-low and stress lines are not floors.** They record the deepest close so far and
+  the worst walk-forward miss of an earlier 0.1% line; daily closes can go below both, and one episode can
+  set either. See [Record low and stress lines](#record-low-and-stress-lines).
 - **This is not financial advice.** This app computes a curve fit against historical data and shows you
   where the current price sits relative to it. It does not know anything about the future. Deviation
   above or below trend has, historically, mean-reverted over some horizons and not others; past behavior
