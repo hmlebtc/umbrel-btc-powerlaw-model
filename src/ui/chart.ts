@@ -132,6 +132,13 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
       RF_LINES.push({ off: L.key, p: L.p, pct: L.p + "%", tip: L.p + "%" + (L.name ? " " + L.name : ""),
                       color: L.color, dash: L.dash, w: L.w, def: L.def });
     }
+    // (v0.4.0) the record-low and stress lines, below the ladder: not percentiles, so
+    // "p" is null and "extra" routes them through RF.extraOffset; drawn, toggled and
+    // listed like the ladder lines, and invisible whenever the fit has no such line
+    for (var j = 0; j < RF.EXTRA_LINES.length; j++) {
+      var X = RF.EXTRA_LINES[j];
+      RF_LINES.push({ off: X.key, p: null, extra: true, pct: X.name, tip: X.name, color: X.color, dash: X.dash, w: X.w, def: X.def });
+    }
   })();
   var RF_BY_KEY = {};
   (function () { for (var i = 0; i < RF_LINES.length; i++) RF_BY_KEY[RF_LINES[i].off] = RF_LINES[i]; })();
@@ -411,16 +418,24 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     var v = c.v[key];
     if (v !== undefined) return v;
     var off = rfOffs[key];
-    v = Math.pow(10, l.p > 5 ? c.la + off * c.s : c.la + off);
+    if (!isFinite(off)) return NaN;   // (v0.4.0) an extra line the fit does not have
+    v = Math.pow(10, !l.extra && l.p > 5 ? c.la + off * c.s : c.la + off);
     c.v[key] = v;
     return v;
   }
   function rfResetCache() {
     rfDays = [];
     rfOffs = {};
-    if (rf) for (var i = 0; i < RF_LINES.length; i++) rfOffs[RF_LINES[i].off] = RF.offsetAt(rf, RF_LINES[i].p);
+    if (rf) for (var i = 0; i < RF_LINES.length; i++) {
+      var L = RF_LINES[i];
+      rfOffs[L.off] = L.extra ? RF.extraOffset(rf, L.off) : RF.offsetAt(rf, L.p);
+    }
   }
-  function rfVisible(key) { return !!RF_BY_KEY[key] && prefs.rfLines[key] === true; }
+  function rfVisible(key) {
+    var l = RF_BY_KEY[key];
+    if (!l || prefs.rfLines[key] !== true) return false;
+    return !l.extra || (!!rf && RF.hasExtra(rf, key));
+  }
 
   var PL_MODEL = {
     lines: BAND_LINES,
@@ -521,12 +536,20 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
       var lo = null, hi = null, i;
       for (i = RF_LINES.length - 1; i >= 0; i--) {
         var k = RF_LINES[i].off;
-        if (!rfVisible(k)) continue;
+        if (RF_LINES[i].extra || !rfVisible(k)) continue;
         if (lo === null) lo = k;
         hi = k;
       }
       if (prefs.rfBandFill || lo === null) { lo = "r01"; hi = "r999"; }
-      return function (ms) { return [rfValueAt(ms, lo), rfValueAt(ms, hi)]; };
+      // (v0.4.0) the extra lines are not ordered against each other, so a visible
+      // one lowers the floor of the frame by value, never by list position
+      var xs = [];
+      for (i = 0; i < RF_LINES.length; i++) if (RF_LINES[i].extra && rfVisible(RF_LINES[i].off)) xs.push(RF_LINES[i].off);
+      return function (ms) {
+        var low = rfValueAt(ms, lo);
+        for (var q = 0; q < xs.length; q++) { var xv = rfValueAt(ms, xs[q]); if (xv < low) low = xv; }
+        return [low, rfValueAt(ms, hi)];
+      };
     },
     // the guide ratios move with height, so sample the visible outer curves
     oscRange: function () {

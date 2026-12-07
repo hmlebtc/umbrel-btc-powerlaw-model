@@ -240,9 +240,12 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // Keys and defaults come from the one ladder list in the shared snippet (U11).
   var RF_LINE_KEYS = [];
   (function () { for (var i = 0; i < RF.LINES.length; i++) RF_LINE_KEYS.push(RF.LINES[i].key); })();
+  // (v0.4.0) the record-low and stress lines share the same prefs and legend wiring
+  (function () { for (var i = 0; i < RF.EXTRA_LINES.length; i++) RF_LINE_KEYS.push(RF.EXTRA_LINES[i].key); })();
   function defaultRfLines() {
     var d = {};
     for (var i = 0; i < RF.LINES.length; i++) d[RF.LINES[i].key] = RF.LINES[i].def;
+    for (var j = 0; j < RF.EXTRA_LINES.length; j++) d[RF.EXTRA_LINES[j].key] = RF.EXTRA_LINES[j].def;
     return d;
   }
   function loadRfPrefs() {
@@ -659,6 +662,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     lastModel = res.data;
     rfLive = RF.readFit(res.data && res.data.refraction);
     readPublished(res.data);
+    markRfExtraLegend();
     renderModel(plModel());
     updateLegendAvailability(plModel());
     if (chartReady) window.PLChart.setModel(plModel());
@@ -1261,6 +1265,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       heightNow: hn.h, heightIsLive: !hn.est, fairValueNow: fair,
       floorNow: RF.linePriceAt(rfFit, 0.1, hn.h), anchorNow: RF.linePriceAt(rfFit, 5, hn.h),
       topNow: RF.linePriceAt(rfFit, 99.9, hn.h),
+      recordLowNow: numOrNull(RF.extraPriceAt(rfFit, "rlow", hn.h)), stressNow: numOrNull(RF.extraPriceAt(rfFit, "rstress", hn.h)),
       deviationPct: spot && fair > 0 ? (spot - fair) / fair * 100 : null,
       percentile: isNum(pct) ? pct : null, percentileApprox: true,
       b1: rfFit.b1, c: rfFit.c, points: rfFit.points, dataEnd: rfFit.dataEnd, priceSeries: rfFit.priceSeries,
@@ -1304,6 +1309,38 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     setText("ro_sigma", fmtUSD(r.topNow));
     setText("ro_days", fmtInt(Math.round(r.heightNow)));
     setText("ro_days_sub", r.heightIsLive ? "live chain tip" : "estimated (+144 blocks/day)");
+    renderRfExtraReadouts(r, rfFit);
+  }
+  function numOrNull(v) { return isNum(v) ? v : null; }
+  // (v0.4.0) Record low and Stress now, beside the floor: shown only for a live fit
+  // that carries the line (never with published values, never for an old model.json).
+  // The value is the server's (same height rule as floorNow), else evaluated here.
+  function extraNow(r, rfFit, key, field) {
+    if (!RF.hasExtra(rfFit, key)) return null;
+    if (r && isNum(r[field])) return r[field];
+    return r && isNum(r.heightNow) ? numOrNull(RF.extraPriceAt(rfFit, key, r.heightNow)) : null;
+  }
+  // "0.1% line less 30.2%": the stress margin as the share of price it removes
+  function marginPct(m) { return (100 * (1 - Math.pow(10, m))).toFixed(1) + "%"; }
+  function stressCaption(st) {
+    if (!(st.margin < 0)) return "equal to the 0.1% line: no close fell below it walk-forward";
+    return "0.1% line less " + marginPct(st.margin) + ", worst walk-forward miss: " + st.worstDate;
+  }
+  function renderRfExtraReadouts(r, rfFit) {
+    var live = rfActive() && !pubActive() && !!rfFit;
+    var lowNow = live ? extraNow(r, rfFit, "rlow", "recordLowNow") : null;
+    var strNow = live ? extraNow(r, rfFit, "rstress", "stressNow") : null;
+    show("ro_rlow_tile", lowNow !== null);
+    show("ro_rstress_tile", strNow !== null);
+    show("rfExtraReadouts", lowNow !== null || strNow !== null);
+    if (lowNow !== null) {
+      setText("ro_rlow", fmtUSD(lowNow));
+      setText("ro_rlow_sub", "deepest close vs anchor: " + rfFit.recordLow.date + ", " + fmtUSD(rfFit.recordLow.usd));
+    }
+    if (strNow !== null) {
+      setText("ro_rstress", fmtUSD(strNow));
+      setText("ro_rstress_sub", stressCaption(rfFit.stress));
+    }
   }
   // Corner note, staleness chip and explainer data-source sentence (U3, U8).
   function renderRfNotes() {
@@ -1321,8 +1358,15 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (pub) {
       setText("bandModeNote", "Refraction · published coefficients (" + rfPub.source + (rfPub.asOf ? ", " + fmtAsOf(rfPub.asOf) : "") + ") — line positions inferred");
       setText("rfExplainSources", "The published lines were fitted by the author on Coin Metrics daily closes; the app only evaluates them, so its own price series does not move them. ");
+      // (v0.4.0) the record-low and stress lines are the app's own: Live refit only
+      // (the record-low paragraph carries that note as its data-pub wording)
+      show("rfExplainRecordLow", true);
+      show("rfExplainStress", false);
       return;
     }
+    // a live fit from a model.json written before v0.4.0 has neither line yet
+    show("rfExplainRecordLow", RF.hasExtra(rfFit, "rlow"));
+    show("rfExplainStress", RF.hasExtra(rfFit, "rstress"));
     setText("bandModeNote", "Refraction (Plan C) · " + seriesName(rfFit.priceSeries) + " · fit through " + rfFit.dataEnd);
     setText("rfExplainSources", rfFit.priceSeries === "canonical" ?
       "Prices are the app's own daily price series: Coin Metrics closes - the series the author uses - were not available for the latest fit, so the top line can sit several percent away from his. " :
@@ -1418,16 +1462,40 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   var RF_NO_HEIGHT = "no block height for this date";
   var RF_EST_HEIGHT = "the block height for this past date is estimated (not in the stored series)";
+  // (v0.4.0) The record-low and stress lines the fit carries (none for a published
+  // set or an old model.json), in EXTRA_LINES order; they are always the LAST columns
+  // of the table and the CSV, so every existing column keeps its position.
+  function rfExtraKeys(fit) {
+    var out = [];
+    for (var i = 0; i < RF.EXTRA_LINES.length; i++) if (fit && RF.hasExtra(fit, RF.EXTRA_LINES[i].key)) out.push(RF.EXTRA_LINES[i]);
+    return out;
+  }
+  function rfExtraUsdAt(rfx, ms, key) {
+    var hi = rfInfoAt(rfx, ms);
+    if (!hi || !rfx.fit) return null;
+    var v = RF.extraPriceAt(rfx.fit, key, hi.h);
+    return isNum(v) ? v : null;
+  }
   function rfModelCells(rfx, dec31, scale) {
     var out = "", hi = rfInfoAt(rfx, dec31);
     var estPast = !!(hi && hi.est && hi.past);
-    for (var i = 0; i < RF_YT_PCTS.length; i++) {
-      var v = rfUsdAt(rfx, dec31, RF_YT_PCTS[i]);
-      if (v == null) out += '<td title="' + RF_NO_HEIGHT + '">—</td>';
-      else if (estPast) out += '<td class="yt-est" title="' + RF_EST_HEIGHT + '">' + esc(fmtUSD(v * scale)) + " est.</td>";
-      else out += "<td>" + esc(fmtUSD(v * scale)) + "</td>";
-    }
+    var cell = function (v) {
+      if (v == null) return '<td title="' + RF_NO_HEIGHT + '">—</td>';
+      if (estPast) return '<td class="yt-est" title="' + RF_EST_HEIGHT + '">' + esc(fmtUSD(v * scale)) + " est.</td>";
+      return "<td>" + esc(fmtUSD(v * scale)) + "</td>";
+    };
+    for (var i = 0; i < RF_YT_PCTS.length; i++) out += cell(rfUsdAt(rfx, dec31, RF_YT_PCTS[i]));
+    var xs = rfExtraKeys(rfx && rfx.fit);
+    for (var j = 0; j < xs.length; j++) out += cell(rfExtraUsdAt(rfx, dec31, xs[j].key));
     return out;
+  }
+  // Show the header cells of the extra columns the active fit has (both header rows).
+  function markRfExtraHeads(fit) {
+    for (var i = 0; i < RF.EXTRA_LINES.length; i++) {
+      var k = RF.EXTRA_LINES[i].key, on = !!fit && RF.hasExtra(fit, k);
+      show("ytHeadRfPrice_" + k, on);
+      show("ytHeadRfHoldings_" + k, on);
+    }
   }
   // Same tint rule as the power-law table, against the 50% line: green at or above
   // fair value, red below; the year in progress compares at its latest close's date.
@@ -1457,6 +1525,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     header.push("Block height");
     header.push("Height estimated");
     for (var i = 0; i < RF_CSV_PCTS.length; i++) header.push(mode ? (RF_CSV_PCTS[i].label + " value") : RF_CSV_PCTS[i].label);
+    var xs = rfExtraKeys(rfx && rfx.fit);
+    for (i = 0; i < xs.length; i++) header.push(mode ? (xs[i].name + " value") : xs[i].name);
     var lines = [header.join(",")];
     for (var y = 2010; y <= endYear; y++) {
       var dec31 = Date.UTC(y, 11, 31);
@@ -1472,6 +1542,10 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       for (i = 0; i < RF_CSV_PCTS.length; i++) {
         var v = rfUsdAt(rfx, dec31, RF_CSV_PCTS[i].p);
         row.push(v == null ? "" : (v * scale).toFixed(2));
+      }
+      for (i = 0; i < xs.length; i++) {
+        var xv = rfExtraUsdAt(rfx, dec31, xs[i].key);
+        row.push(xv == null ? "" : (xv * scale).toFixed(2));
       }
       lines.push(row.join(","));
     }
@@ -1531,6 +1605,13 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       for (i = 0; i < cols.length; i++) vals.push(RF.linePriceAt(fit, L.p, cols[i].h));
       rows.push({ p: L.p, name: L.name, color: L.color, vals: vals });
     }
+    // (v0.4.0) the record-low and stress rows at the bottom, only when the fit has them
+    for (j = 0; j < RF.EXTRA_LINES.length; j++) {
+      var X = RF.EXTRA_LINES[j], xv = [];
+      if (!RF.hasExtra(fit, X.key)) continue;
+      for (i = 0; i < cols.length; i++) xv.push(RF.extraPriceAt(fit, X.key, cols[i].h));
+      rows.push({ p: null, key: X.key, extra: true, name: X.name, color: X.color, vals: xv });
+    }
     return { cols: cols, rows: rows };
   }
   // The last completed daily close: the server's exact record when it sent one
@@ -1572,11 +1653,19 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     // where the live price sits on the ladder
     var spotRow = -1;
     if (isNum(now.percentile)) {
-      for (var k = 0; k < data.rows.length; k++) if (data.rows[k].p >= now.percentile) spotRow = k;
+      for (var k = 0; k < data.rows.length; k++) if (!data.rows[k].extra && data.rows[k].p >= now.percentile) spotRow = k;
     }
     var html = "";
     for (var j = 0; j < data.rows.length; j++) {
       var r = data.rows[j];
+      if (r.extra) {
+        // (v0.4.0) not a percentile: its name only, a dashed swatch, a rule above the first
+        html += '<tr class="pt-extra' + (j > 0 && !data.rows[j - 1].extra ? " pt-extra-first" : "") + '"><td class="pt-line"><span class="pt-line-in"><span class="pt-sw pt-sw-dash" style="color:' + r.color + '"></span>' +
+          esc(r.name) + "</span></td>";
+        for (var qx = 0; qx < r.vals.length; qx++) html += "<td>" + usdBoth(r.vals[qx]) + "</td>";
+        html += "</tr>";
+        continue;
+      }
       var cls = (r.p === 50 ? "pt-fair" : "") + (j === spotRow ? " pt-spot" : "");
       html += '<tr class="' + cls + '"><td class="pt-line"><span class="pt-line-in"><span class="pt-sw" style="background:' + r.color + '"></span>' +
         r.p + "%" + (r.name ? ' <span class="pt-name">' + r.name + "</span>" : "") + "</span></td>";
@@ -1766,6 +1855,17 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       var el = $("lg_" + RF_LINE_KEYS[i]);
       if (el) el.setAttribute("aria-pressed", rfPrefs.lines[RF_LINE_KEYS[i]] === true ? "true" : "false");
     }
+    markRfExtraLegend();
+  }
+  // (v0.4.0) The Record low / Stress chips exist only while the shown fit has the
+  // line: absent with published values and for a model.json written before v0.4.0.
+  function markRfExtraLegend() {
+    var fit = null;
+    try { fit = curRf(); } catch (e) { fit = null; }
+    for (var i = 0; i < RF.EXTRA_LINES.length; i++) {
+      var k = RF.EXTRA_LINES[i].key;
+      show("lg_" + k, !!fit && RF.hasExtra(fit, k));
+    }
   }
 
   // Swap every data-rf / data-rf-aria string in the shell for its Refraction
@@ -1847,6 +1947,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     var plPub = pub && !on;
     if (plPub !== appliedPlPub) { appliedPlPub = plPub; markPubControls(plPub); }
     markToggles();
+    markRfExtraLegend();
     if (window.PLChart && window.PLChart.setNow) window.PLChart.setNow(on ? rfNowRef() : null);
     if (window.PLChart && window.PLChart.setMode) window.PLChart.setMode(on ? "refraction" : "powerLaw");
     renderRfNotes();
@@ -1859,6 +1960,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   function renderYearTable() {
     var h = currentHoldings();
     var tm = tableModel();
+    var rfxH = rfCtx();
+    markRfExtraHeads(rfxH ? rfxH.fit : null);
     syncHoldingsControls(h, tm);
     var body = $("yearTableRows");
     if (!body) return;
@@ -2434,7 +2537,17 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   HELP.pctTable = [
     "Each Refraction line's price today and at the same date one, three and five years from now. 'Today' uses the current block height; each horizon adds 144 blocks per calendar day (one block every ten minutes), so those heights - and everything evaluated at them - are projections.",
     "Read a row as 'price has closed below this line on that share of all days so far'. The 50% row is the model's fair value. The cards above the table show the last completed daily close, where it sat on the ladder, and the fair value on that day.",
-    "The author publishes projections five years out, which is why the table stops there. Like everything on this page it is recomputed from data at each update and is not financial advice."
+    "The author publishes projections five years out, which is why the table stops there. Like everything on this page it is recomputed from data at each update and is not financial advice.",
+    "With Live refit, two rows at the bottom are not percentiles: Record low (the deepest close on record relative to the anchor) and Stress (the 0.1% line lowered by the worst walk-forward miss). They are records of what has happened, not guarantees; daily closes can go lower."
+  ];
+  // (v0.4.0) the Record low / Stress readouts (Refraction, Live refit only)
+  HELP.rfRecordLow = [
+    "The record-low line at today's block height. It runs parallel to the anchor at the distance of the deepest daily close on record relative to the anchor - the close named in the sub-line - so it moves whenever a new record is set.",
+    "It is not a percentile and not a forecast: it is a record of what has happened, recomputed at every refit, and daily closes can go lower."
+  ];
+  HELP.rfStress = [
+    "The stress line at today's block height: the 0.1% line lowered by the largest amount by which any past close fell under a 0.1% line fitted only on the data before it. The app re-fits that earlier line every 30 days, starting after four years of history, and checks the closes of the following year against it; the sub-line gives the size of the worst miss and the date of the close that made it.",
+    "Like the record low it is a record of what has happened, not a guarantee: it is recomputed at every refit, and daily closes can go lower."
   ];
   var HELP_RF = {
     fairValue: "The Refraction model's 50% line at today's block height: price has closed below this line on half of all days in history and above it on the other half. It is the model's middle, not a prediction or a target.",
@@ -2458,7 +2571,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       "December 31st values for every year: past years show the actual closing price; every year shows where the Refraction lines sit at that date's block height - the stored height for past years, a projection at 144 blocks per day for future ones (a dash means there is no height; 'est.' marks a past date whose height is not in the stored series). All values are recomputed from live data at every update. Every year after today is the fitted model extended forward; the author publishes five-year projections, and the faded years from ~2040 are far beyond them.",
       "My holdings mode: enter how much BTC you expect to hold at the end of each year - one amount for every year, or per-year amounts. The table then multiplies your holdings by each line's price for that year; past years use the actual closing price. The amounts are stored only on your Umbrel, behind its login. This is a what-if illustration, not financial advice.",
       "For years with an actual close, the actual value is tinted green when the year finished at or above the 50% fair-value line, red when it finished below. For the year still in progress the comparison uses the line at the date of the latest close. It is not a judgment of good or bad.",
-      "Export CSV downloads this table with full-precision numbers, the block height used for each year, and every line of the ladder (0.1% to 99.9%) - not just the columns shown. In My holdings mode it exports your holdings and their values instead of prices."
+      "Export CSV downloads this table with full-precision numbers, the block height used for each year, and every line of the ladder (0.1% to 99.9%) - not just the columns shown. In My holdings mode it exports your holdings and their values instead of prices.",
+      "The last two columns, Record low and Stress, are not percentiles: they are the app's own reference lines below the 0.1% floor (see 'What am I looking at?'). They are the last columns of the CSV too, so every other column keeps its place."
     ]
   };
   // v0.3.0: the Values switch and the published wording of the popovers that read

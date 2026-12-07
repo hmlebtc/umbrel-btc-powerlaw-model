@@ -60,6 +60,18 @@ var RF = (function () {
   ];
   var LADDER = [];
   (function () { for (var i = 0; i < LINES.length; i++) LADDER.push(LINES[i].p); })();
+  // (v0.4.0) Two lines below the 0.1% line that are NOT percentiles: the record low
+  // (the deepest close relative to the anchor) and the stress line (the 0.1% line
+  // lowered by the walk-forward breach margin). Both are parallel to the anchor at an
+  // offset the server computes at each refit (fit.recordLow.offset, fit.stress.offset);
+  // offsetAt / linePriceAt never see them (offsetAt clamps every pct <= 0.1 to the
+  // lowest grid offset), so they have their own path: extraOffset / extraPriceAt.
+  // Dashed and muted so they read as reference rails, not ladder lines. A fit without
+  // the field (published set, or a model.json written before v0.4.0) has no such line.
+  var EXTRA_LINES = [
+    { key: "rlow", field: "recordLow", name: "Record low", color: "#94A3B8", dash: [7, 4], w: 1.3, def: true },
+    { key: "rstress", field: "stress", name: "Stress", color: "#C48B9F", dash: [2, 3], w: 1.3, def: true }
+  ];
 
   function isNum(v) { return typeof v === "number" && isFinite(v); }
   // Native log10/tanh where the browser has them (every current one does), so the
@@ -92,8 +104,47 @@ var RF = (function () {
       dataStart: typeof r.dataStart === "string" ? r.dataStart : "",
       dataEnd: typeof r.dataEnd === "string" ? r.dataEnd : "",
       lastHeight: isNum(r.lastHeight) ? r.lastHeight : null,
-      priceSeries: r.priceSeries === "canonical" ? "canonical" : "coinmetrics"
+      priceSeries: r.priceSeries === "canonical" ? "canonical" : "coinmetrics",
+      recordLow: readRecordLow(r.recordLow),
+      stress: readStress(r.stress)
     };
+  }
+  // (v0.4.0) The optional extra-line blocks: null when absent or damaged, so a
+  // record without them simply draws no such line.
+  function isDay(v) { return typeof v === "string" && isNum(dayMs(v)); }
+  function readRecordLow(o) {
+    if (!o || typeof o !== "object" || !isNum(o.offset) || !isNum(o.usd) || !isDay(o.date)) return null;
+    return { offset: o.offset, date: o.date, usd: o.usd };
+  }
+  function readStress(o) {
+    if (!o || typeof o !== "object" || !isNum(o.offset) || !isNum(o.margin) || !isNum(o.worstUsd)) return null;
+    if (!isDay(o.checkpointDate) || !isDay(o.worstDate)) return null;
+    return {
+      offset: o.offset, margin: o.margin, minShortfall: isNum(o.minShortfall) ? o.minShortfall : o.margin,
+      checkpointDate: o.checkpointDate, worstDate: o.worstDate, worstUsd: o.worstUsd,
+      checkpoints: isNum(o.checkpoints) ? o.checkpoints : null,
+      spacingDays: isNum(o.spacingDays) ? o.spacingDays : null,
+      horizonDays: isNum(o.horizonDays) ? o.horizonDays : null,
+      minTrainingDays: isNum(o.minTrainingDays) ? o.minTrainingDays : null
+    };
+  }
+  // The extra line keyed "rlow" / "rstress", or null.
+  function extraLine(key) {
+    for (var i = 0; i < EXTRA_LINES.length; i++) if (EXTRA_LINES[i].key === key) return EXTRA_LINES[i];
+    return null;
+  }
+  // log10 offset of an extra line from the anchor; NaN when the fit has none.
+  function extraOffset(fit, key) {
+    var L = extraLine(key), b = L && fit ? fit[L.field] : null;
+    return b && isNum(b.offset) ? b.offset : NaN;
+  }
+  function hasExtra(fit, key) { return isNum(extraOffset(fit, key)); }
+  // Price of an extra line at height h: A(h) * 10^offset (mirrors the engine's
+  // offsetLinePriceAt). NaN on a bad height or when the fit has no such line.
+  function extraPriceAt(fit, key, h) {
+    var off = extraOffset(fit, key);
+    if (!(h > 0) || !isNum(h) || !isNum(off)) return NaN;
+    return Math.pow(10, anchorLogAt(fit, h) + off);
   }
 
   // ---- evaluators (mirror src/refraction.ts) ------------------------------
@@ -250,7 +301,8 @@ var RF = (function () {
   }
 
   return {
-    LINES: LINES, LADDER: LADDER,
+    LINES: LINES, LADDER: LADDER, EXTRA_LINES: EXTRA_LINES,
+    extraOffset: extraOffset, hasExtra: hasExtra, extraPriceAt: extraPriceAt,
     readFit: readFit, decayAt: decayAt, anchorLogAt: anchorLogAt, offsetAt: offsetAt,
     linePriceAt: linePriceAt, percentileOf: percentileOf,
     dayMs: dayMs, heightMap: heightMap, heightInfo: heightInfo, heightAt: heightAt,

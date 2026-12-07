@@ -28,6 +28,9 @@ import {
   offsetAt,
   percentileOf,
   projectHeight,
+  recordLowPriceAt,
+  stressPriceAt,
+  walkForwardStress,
   REFRACTION_LADDER,
   type RefractionFit,
   type RefractionObservation,
@@ -48,7 +51,13 @@ for (const o of HISTORY_FIXTURE) {
   const h = H_BY_DATE.get(o.date);
   if (h !== undefined && h > 0) SAMPLE.push({ date: o.date, usd: o.usd, h });
 }
-const FIT: RefractionFit = fitRefraction(SAMPLE);
+// The v0.2.0/v0.3.0 tests below run on a record WITHOUT the v0.4.0 fields (exactly the
+// shape a model.json written before v0.4.0 has), so they keep checking that such a
+// record renders as before; the v0.4.0 tests (ui.extraLines.test.ts) add the fields.
+const FIT: RefractionFit = (() => {
+  const { recordLow: _rl, stress: _st, ...v03 } = fitRefraction(SAMPLE);
+  return v03;
+})();
 const HEIGHTS_API = {
   start: (HEIGHTS[0] as { date: string }).date,
   end: (HEIGHTS[HEIGHTS.length - 1] as { date: string }).date,
@@ -277,6 +286,8 @@ interface BootOpts {
   gatePuts?: boolean; events?: unknown[]; jobRunning?: boolean;
   /** v0.3.0: settings.fitSource; whether the server sends the published blocks (default yes). */
   fitSource?: string; published?: boolean; failPuts?: boolean;
+  /** v0.4.0: the /api/model.refraction record to serve (default RF_RECORD, the pre-v0.4.0 shape). */
+  rfRecord?: Record<string, unknown>;
 }
 interface Boot {
   el(id: string): FakeEl; puts: unknown[]; app: Record<string, unknown>; settings: Record<string, unknown>;
@@ -291,7 +302,7 @@ async function boot(opts: BootOpts): Promise<Boot> {
     model: opts.model ?? "refraction", sourceMode: "auto", enabledSources: {}, holdings: { enabled: false, globalBtc: 0, perYear: {} },
     fitSource: opts.fitSource ?? "live",
   };
-  const model = { ...PL_MODEL, ...(opts.refraction === false ? {} : { refraction: RF_RECORD }), ...(opts.published === false ? {} : { published: PUB_BLOCK }) };
+  const model = { ...PL_MODEL, ...(opts.refraction === false ? {} : { refraction: opts.rfRecord ?? RF_RECORD }), ...(opts.published === false ? {} : { published: PUB_BLOCK }) };
   const statusRf = typeof opts.statusRf === "object" ? { ...STATUS_RF, ...opts.statusRf } : STATUS_RF;
   const status = {
     version: "0.2.0", initialSyncDone: true, spot: { usd: SPOT, at: new Date(NOW_MS).toISOString(), stale: false, quorum: 3 },
@@ -1151,4 +1162,247 @@ test("review fixes: a Settings save answered while a Values PUT is pending keeps
   b.release(0); await b.flush();
   assert.equal(valuesOf(b), "published");
   assert.equal(b.settings.fitSource, "published");
+});
+
+// ===========================================================================
+//  v0.4.0 — Record low and Stress lines (Refraction, Live refit only)
+// ===========================================================================
+
+// A v0.4.0 record: the same fit with its record low and the walk-forward stress result.
+const FIT_V04: RefractionFit = (() => {
+  const f = fitRefraction(SAMPLE);
+  return { ...f, stress: walkForwardStress(SAMPLE, f) };
+})();
+const RF_RECORD_V04 = { ...FIT_V04, priceSeries: "coinmetrics", fitMs: 300 };
+const STATUS_RF_V04 = {
+  recordLow: FIT_V04.recordLow, stress: FIT_V04.stress,
+  recordLowNow: recordLowPriceAt(FIT_V04, NOW_H), stressNow: stressPriceAt(FIT_V04, NOW_H),
+};
+const EXTRA_COLORS = ["#94A3B8", "#C48B9F"];
+const ptRows = (b: Boot): string[] => b.el("pctTableRows").innerHTML.split("</tr>").filter((r) => r.includes("<td"));
+type RFx = RFApi & { EXTRA_LINES: Array<{ key: string; name: string }>; extraPriceAt(f: unknown, k: string, h: number): number; hasExtra(f: unknown, k: string): boolean };
+
+test("v0.4.0 client: extraPriceAt mirrors the engine; offsetAt/linePriceAt are untouched; damaged blocks are dropped", () => {
+  const RF = loadRF() as RFx;
+  assert.deepEqual(RF.EXTRA_LINES.map((l) => [l.key, l.name]), [["rlow", "Record low"], ["rstress", "Stress"]]);
+  const fit = RF.readFit(RF_RECORD_V04);
+  assert.ok(fit);
+  for (const h of [H_BY_DATE.get("2015-08-25") as number, LAST_H, NOW_H, projectHeight(LAST_H, LAST_DATE, "2031-12-31")]) {
+    relClose(RF.extraPriceAt(fit, "rlow", h), recordLowPriceAt(FIT_V04, h), 1e-9, "record low h=" + h);
+    relClose(RF.extraPriceAt(fit, "rstress", h), stressPriceAt(FIT_V04, h), 1e-9, "stress h=" + h);
+    // the percentile path is unchanged: pct <= 0.1 is still the 0.1% line
+    relClose(RF.linePriceAt(fit, 0.05, h), linePriceAt(FIT_V04, 0.1, h), 1e-12, "0.05 clamps to 0.1");
+  }
+  assert.ok(Number.isNaN(RF.extraPriceAt(fit, "rlow", 0)));
+  assert.ok(Number.isNaN(RF.extraPriceAt(fit, "nope", NOW_H)));
+  // an old record, a published set, a null stress and damaged blocks carry no extra line
+  for (const [label, rec, want] of [
+    ["old", RF_RECORD, [false, false]],
+    ["published", PUB_BLOCK.refraction, [false, false]],
+    ["stress null", { ...RF_RECORD_V04, stress: null }, [true, false]],
+    ["damaged", { ...RF_RECORD_V04, recordLow: { offset: "x" }, stress: { offset: -0.2, margin: -0.1, worstUsd: 1, checkpointDate: "2015-02-30", worstDate: "2015-08-24" } }, [false, false]],
+  ] as const) {
+    const f = RF.readFit(rec);
+    assert.ok(f, label + ": the fit itself is still valid");
+    assert.deepEqual([RF.hasExtra(f, "rlow"), RF.hasExtra(f, "rstress")], want, label);
+  }
+});
+
+test("v0.4.0 Live: legend chips, readouts with captions, and two percentile-table rows at the bottom", async () => {
+  const b = await boot({ model: "refraction", rfRecord: RF_RECORD_V04, statusRf: STATUS_RF_V04 });
+  assert.equal(modeOf(b), "refraction");
+  assert.equal(b.el("lg_rlow").style.display, "");
+  assert.equal(b.el("lg_rstress").style.display, "");
+  assert.equal(b.el("lg_rlow").getAttribute("aria-pressed"), "true", "on by default");
+  // readouts
+  assert.equal(b.el("rfExtraReadouts").style.display, "");
+  assert.equal(b.el("ro_rlow").textContent, usd(STATUS_RF_V04.recordLowNow));
+  assert.equal(b.el("ro_rstress").textContent, usd(STATUS_RF_V04.stressNow));
+  const rl = FIT_V04.recordLow!;
+  const st = FIT_V04.stress!;
+  assert.equal(b.el("ro_rlow_sub").textContent, "deepest close vs anchor: " + rl.date + ", " + usd(rl.usd));
+  assert.equal(b.el("ro_rstress_sub").textContent, "0.1% line less " + (100 * (1 - Math.pow(10, st.margin))).toFixed(1) + "%, worst walk-forward miss: " + st.worstDate);
+  // the existing nine tiles read exactly as for the same fit without the new fields
+  const old = await boot({ model: "refraction" });
+  for (const id of READOUT_IDS) assert.equal(b.el(id).textContent, old.el(id).textContent, id);
+  assert.equal(old.el("rfExtraReadouts").style.display, "none", "an old record shows no new readouts");
+  assert.equal(old.el("lg_rlow").style.display, "none");
+  // percentile table: the nine ladder rows unchanged, then Record low and Stress
+  const rows = ptRows(b);
+  const oldRows = ptRows(old);
+  assert.equal(oldRows.length, 9);
+  assert.equal(rows.length, 11);
+  for (let i = 0; i < 9; i++) assert.equal(rows[i], oldRows[i], "ladder row " + i + " changed");
+  assert.ok((rows[9] as string).includes("Record low") && (rows[9] as string).includes("pt-extra pt-extra-first"));
+  assert.ok((rows[10] as string).includes("Stress") && !(rows[10] as string).includes("pt-extra-first"));
+  assert.ok(!(rows[9] as string).includes("%<"), "not labelled as a percentile");
+  const hz = [NOW_H, NOW_H + 144 * 365, NOW_H + 144 * (3 * 365 + 1), NOW_H + 144 * (5 * 365 + 1)];
+  const full = (r: string): string[] => [...r.matchAll(/<span class="usd-full">([^<]*)<\/span>/g)].map((m) => m[1] as string);
+  hz.forEach((h, k) => {
+    assert.equal(full(rows[9] as string)[k], fullUsd(recordLowPriceAt(FIT_V04, h)), "record low " + k);
+    assert.equal(full(rows[10] as string)[k], fullUsd(stressPriceAt(FIT_V04, h)), "stress " + k);
+  });
+  // the extra rows never take the "spot" rule
+  assert.ok(!(rows[9] as string).includes("pt-spot") && !(rows[10] as string).includes("pt-spot"));
+  // the explainer paragraphs are shown for a live fit that has the lines
+  assert.equal(b.el("rfExplainRecordLow").style.display, "");
+  assert.equal(b.el("rfExplainStress").style.display, "");
+  // help popovers exist
+  const help = b.app.help as (k: string) => string | string[];
+  assert.match(String(help("rfRecordLow")), /deepest daily close on record relative to the anchor/);
+  assert.match(String(help("rfStress")), /every 30 days, starting after four years of history/);
+});
+
+test("v0.4.0 Live: readouts fall back to client evaluation when status lacks the new fields", async () => {
+  const b = await boot({ model: "refraction", rfRecord: RF_RECORD_V04, statusRf: false });
+  const RF = loadRF() as RFx;
+  const fit = RF.readFit(RF_RECORD_V04);
+  const txt = b.el("ro_rlow").textContent;
+  assert.ok(/^\$\d/.test(txt), txt);
+  const h = Number(b.el("ro_days").textContent.replace(/,/g, ""));
+  assert.equal(txt, usd(RF.extraPriceAt(fit, "rlow", h)));
+});
+
+test("v0.4.0: stress null (no usable checkpoint) shows the record low only", async () => {
+  const b = await boot({ model: "refraction", rfRecord: { ...RF_RECORD_V04, stress: null }, statusRf: { ...STATUS_RF_V04, stress: null, stressNow: null } });
+  assert.equal(b.el("lg_rlow").style.display, "");
+  assert.equal(b.el("lg_rstress").style.display, "none");
+  assert.equal(b.el("ro_rlow_tile").style.display, "");
+  assert.equal(b.el("ro_rstress_tile").style.display, "none");
+  const rows = ptRows(b);
+  assert.equal(rows.length, 10);
+  assert.ok((rows[9] as string).includes("Record low"));
+  assert.equal(b.el("ytHeadRfPrice_rlow").style.display, "");
+  assert.equal(b.el("ytHeadRfPrice_rstress").style.display, "none");
+  assert.equal(b.el("rfExplainStress").style.display, "none");
+  const r2030 = b.el("yearTableRows").innerHTML.split("</tr>").find((r) => r.includes("<td>2030</td>")) as string;
+  assert.equal((r2030.match(/<td/g) || []).length, 2 + 6 + 1, "Year, Actual, six lines, Record low");
+});
+
+test("v0.4.0 year-end cells and CSV: Record low and Stress are the LAST columns; earlier columns do not move", async () => {
+  const { rf, rfx } = await helpers();
+  const RF = loadRF();
+  const rfx4 = { ...(rfx as Record<string, unknown>), fit: RF.readFit(RF_RECORD_V04) };
+  const dec = Date.UTC(2030, 11, 31);
+  const cells = (html: string): string[] => [...html.matchAll(/<td([^>]*)>([^<]*)<\/td>/g)].map((m) => m[2] as string);
+  const c3 = cells(rf.modelCells(rfx, dec, 1));
+  const c4 = cells(rf.modelCells(rfx4, dec, 1));
+  assert.equal(c4.length, 8);
+  assert.deepEqual(c4.slice(0, 6), c3, "the six ladder columns are unchanged");
+  const h2030 = NOW_H + 144 * Math.round((dec - Date.UTC(2026, 10, 27)) / 86400000);
+  assert.equal(c4[6], usd(recordLowPriceAt(FIT_V04, h2030)));
+  assert.equal(c4[7], usd(stressPriceAt(FIT_V04, h2030)));
+  // holdings scale them like every other cell
+  const c4h = cells(rf.modelCells(rfx4, dec, 2));
+  assert.equal(c4h[7], usd(stressPriceAt(FIT_V04, h2030) * 2));
+  // CSV: the old header is a strict prefix; the new columns come last
+  const old = rf.buildYearEndCsv(rfx, PRICE_ROWS, NO_HOLD, 2045).slice(1).split("\r\n");
+  const neu = rf.buildYearEndCsv(rfx4, PRICE_ROWS, NO_HOLD, 2045).slice(1).split("\r\n");
+  assert.equal(neu[0], old[0] + ",Record low,Stress");
+  assert.equal(neu.length, old.length);
+  for (let i = 1; i < neu.length; i++) {
+    const a = (neu[i] as string).split(",");
+    const b = (old[i] as string).split(",");
+    assert.deepEqual(a.slice(0, b.length), b, "row " + i + " moved");
+    assert.equal(a.length, b.length + 2);
+  }
+  const r2020 = (neu.find((l) => l.startsWith("2020,")) as string).split(",");
+  const h2020 = H_BY_DATE.get("2020-12-31") as number;
+  assert.equal(r2020[13], recordLowPriceAt(FIT_V04, h2020).toFixed(2));
+  assert.equal(r2020[14], stressPriceAt(FIT_V04, h2020).toFixed(2));
+  const holdOld = rf.buildYearEndCsv(rfx, PRICE_ROWS, HOLD_2, 2045).slice(1).split("\r\n");
+  const holdNew = rf.buildYearEndCsv(rfx4, PRICE_ROWS, HOLD_2, 2045).slice(1).split("\r\n");
+  assert.equal(holdNew[0], holdOld[0] + ",Record low value,Stress value");
+  const h2030Row = (holdNew.find((l) => l.startsWith("2030,")) as string).split(",");
+  assert.equal(h2030Row[h2030Row.length - 1], (stressPriceAt(FIT_V04, h2030) * 2).toFixed(2));
+  // the page: header cells shown for the live v0.4.0 fit, hidden for an old record
+  const b = await boot({ model: "refraction", rfRecord: RF_RECORD_V04, statusRf: STATUS_RF_V04 });
+  assert.equal(b.el("ytHeadRfPrice_rlow").style.display, "");
+  assert.equal(b.el("ytHeadRfHoldings_rstress").style.display, "");
+  const o = await boot({ model: "refraction" });
+  assert.equal(o.el("ytHeadRfPrice_rlow").style.display, "none");
+  // header order in the shell: after 99.9% in both Refraction header rows
+  for (const row of ["ytHeadRfPrice", "ytHeadRfHoldings"]) {
+    const i0 = DASHBOARD_HTML.indexOf('<tr id="' + row + '"');
+    const seg = DASHBOARD_HTML.slice(i0, DASHBOARD_HTML.indexOf("</tr>", i0));
+    assert.ok(seg.indexOf("99.9%") < seg.indexOf(">Record low<") && seg.indexOf(">Record low<") < seg.indexOf(">Stress<"), row);
+  }
+});
+
+test("v0.4.0 Published: no extra lines, chips, rows, columns or readouts; the explainer says Live refit only", async () => {
+  const b = await boot({ model: "refraction", fitSource: "published", rfRecord: RF_RECORD_V04, statusRf: STATUS_RF_V04 });
+  assert.equal(valuesOf(b), "published");
+  assert.equal(b.el("lg_rlow").style.display, "none");
+  assert.equal(b.el("lg_rstress").style.display, "none");
+  assert.equal(b.el("rfExtraReadouts").style.display, "none");
+  assert.equal(ptRows(b).length, 9);
+  assert.ok(!b.el("pctTableRows").innerHTML.includes("Record low"));
+  assert.equal(b.el("ytHeadRfPrice_rlow").style.display, "none");
+  assert.equal(b.el("ytHeadRfPrice_rstress").style.display, "none");
+  const r2030 = b.el("yearTableRows").innerHTML.split("</tr>").find((r) => r.includes("<td>2030</td>")) as string;
+  assert.equal((r2030.match(/<td/g) || []).length, 2 + 6);
+  assert.equal(b.el("rfExplainStress").style.display, "none");
+  assert.equal(b.el("rfExplainRecordLow").style.display, "");
+  // the record-low paragraph's published wording (swapped in by data-pub)
+  assert.ok(DASHBOARD_HTML.includes('id="rfExplainRecordLow" data-pub="Record low and Stress lines: shown in Live refit only.'));
+  // back to Live: everything returns
+  click(b, "values_live");
+  await b.flush();
+  assert.equal(valuesOf(b), "live");
+  assert.equal(b.el("lg_rlow").style.display, "");
+  assert.equal(ptRows(b).length, 11);
+  assert.equal(b.el("rfExtraReadouts").style.display, "");
+});
+
+test("v0.4.0 explainer wording: what each line is, the walk-forward rule, and that closes can go lower", () => {
+  for (const p of [
+    "the deepest daily close on record relative to the anchor",
+    "It moves whenever a new record is set",
+    "the 0.1% line lowered by the largest amount by which any past close fell under a 0.1% line fitted only on the data before it",
+    "every 30 days, starting after four years of history, and checks the closes of the following year",
+    "records of what has happened, not guarantees",
+    "daily closes can go lower",
+  ]) assert.ok(DASHBOARD_HTML.includes(p), "missing: " + p);
+});
+
+test("v0.4.0 chart: two dashed extra lines below the ladder; toggles; none for old, null or published fits", () => {
+  const extraStrokes = (seq: Array<{ k: string; n: string; v: unknown }>): number => strokesIn(seq, EXTRA_COLORS);
+  const v04 = { ...PL_MODEL, refraction: RF_RECORD_V04 };
+  const seq = paintWith(v04, (c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); });
+  assert.equal(extraStrokes(seq), 2, "record low + stress");
+  assert.equal(strokesIn(seq, RF_COLORS), 5, "the five default ladder lines are still drawn");
+  assert.equal(seq.filter((e) => e.k === "call" && e.n === "fill").length, 5, "no new zone");
+  // dashed: the stroke after each extra colour is preceded by a non-empty dash
+  let dash: unknown = null, cur = "", dashedExtra = 0;
+  for (const e of seq) {
+    if (e.k === "call" && e.n === "setLineDash") dash = (e.v as unknown[])[0];
+    if (e.k === "set" && e.n === "strokeStyle") cur = String(e.v);
+    if (e.k === "call" && e.n === "stroke" && EXTRA_COLORS.includes(cur) && Array.isArray(dash) && dash.length > 0) dashedExtra++;
+  }
+  assert.ok(dashedExtra >= 2, "extra lines must be dashed");
+  // toggles
+  const off = paintWith(v04, (c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setPrefs!({ rfLines: { rstress: false } }); c.setMode!("refraction"); });
+  assert.equal(strokesIn(off, ["#C48B9F"]), 0);
+  assert.equal(strokesIn(off, ["#94A3B8"]), 1);
+  // none without the fields, with stress null only the record low, none with the published set
+  const old = paintChart((c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); });
+  assert.equal(extraStrokes(old), 0);
+  const nul = paintWith({ ...PL_MODEL, refraction: { ...RF_RECORD_V04, stress: null } }, (c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); });
+  assert.equal(strokesIn(nul, ["#94A3B8"]), 1);
+  assert.equal(strokesIn(nul, ["#C48B9F"]), 0);
+  const pub = paintWith(PUB_PL_PAYLOAD, (c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); });
+  assert.equal(extraStrokes(pub), 0);
+  // the old-record frame is byte-identical whether or not the extra lines exist in the code path
+  const oldAgain = paintChart((c) => { c.setModel!(v04); c.setModel!({ ...PL_MODEL, refraction: RF_RECORD }); c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); });
+  assert.equal(JSON.stringify(oldAgain), JSON.stringify(old));
+  // the y-frame reaches down to the lowest visible extra line (it is never clipped)
+  assert.doesNotThrow(() => paintWith(v04, (c) => { c.setHeights!(HEIGHTS_API); c.setPrefs!({ rfBandFill: false, yMode: "linear" }); c.setMode!("refraction"); }));
+});
+
+test("v0.4.0 legend chips: present in the shell, wired like the ladder chips, hidden by default", () => {
+  for (const k of ["rlow", "rstress"]) {
+    assert.ok(DASHBOARD_HTML.includes('id="lg_' + k + '" data-rfline="' + k + '"'), k);
+    const i = DASHBOARD_HTML.indexOf('id="lg_' + k + '"');
+    assert.ok(DASHBOARD_HTML.slice(i, DASHBOARD_HTML.indexOf(">", i)).includes('style="display:none"'), k + " hidden until a fit has it");
+  }
 });
