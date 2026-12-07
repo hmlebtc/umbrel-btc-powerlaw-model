@@ -7,7 +7,7 @@
  */
 
 import type { PublishedPowerLaw, PublishedRefraction } from './published.js';
-import type { RefractionFit } from './refraction.js';
+import type { RefractionFit, RefractionRecordLow, RefractionStress } from './refraction.js';
 
 // ---------------------------------------------------------------------------
 // Core observations & price store (spec section 3)
@@ -510,6 +510,17 @@ export interface StatusRefraction {
   anchorNow: number;
   /** 99.9th-percentile line (the top). */
   topNow: number;
+  /**
+   * Record-low line at `heightNow` (v0.4.0, additive): A(h) * 10^recordLow.offset. null
+   * when the fit carries no record low (written before v0.4.0, until the next refit).
+   */
+  recordLowNow?: number | null;
+  /** Stress line at `heightNow` (v0.4.0); null when the fit has no stress result. */
+  stressNow?: number | null;
+  /** The fit's record low (v0.4.0); null when it has none. */
+  recordLow?: RefractionRecordLow | null;
+  /** The fit's walk-forward stress result (v0.4.0); null when it has none. */
+  stress?: RefractionStress | null;
   /** (spot - fairValueNow) / fairValueNow * 100; null without a live spot. */
   deviationPct: number | null;
   /** Percentile of the live spot (exact against the fit's closes when available); null without a spot. */

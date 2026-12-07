@@ -548,3 +548,49 @@ test('R5: startupJobKind — initial sync, the upgrade refit, or nothing', () =>
   assert.equal(startupJobKind(5000, rec(true), 0), null); // already has Refraction
   assert.equal(startupJobKind(5000, rec(true), 6000), null);
 });
+
+// ---------------------------------------------------------------------------
+// v0.4.0: record-low and stress lines on the refit record
+// ---------------------------------------------------------------------------
+
+test('v0.4.0 (MOCK): the refit stores the record low and the walk-forward stress result', async () => {
+  const { runner, modelStore } = buildWithHeights();
+  await runToCompletion(runner);
+  assert.equal(runner.last()!.state, 'done', runner.last()!.error ?? '');
+  const r = modelStore.current()!.refraction!;
+  assert.ok(r.recordLow, 'recordLow missing');
+  assert.ok(r.recordLow.offset < r.gridOffsets[0]!, 'record low sits below the 0.1% line');
+  assert.match(r.recordLow.date, /^\d{4}-\d{2}-\d{2}$/);
+  const st = r.stress!;
+  assert.ok(st, 'stress missing');
+  assert.ok(st.margin <= 0 && st.checkpoints > 100);
+  assert.equal(st.offset, r.gridOffsets[0]! + st.margin);
+  assert.deepEqual([st.spacingDays, st.horizonDays, st.minTrainingDays], [30, 365, 1461]);
+});
+
+test('v0.4.0: a failing stress test never fails the fit; stress is null and one event says so', async () => {
+  const { runner, modelStore, heightStore, events } = buildWithHeights();
+  // The fit iterates the sample first, the stress test second: make only that pass throw.
+  const real = heightStore.completedCloses.bind(heightStore);
+  heightStore.completedCloses = () => {
+    const arr = real();
+    const iter = arr[Symbol.iterator].bind(arr);
+    let calls = 0;
+    Object.defineProperty(arr, Symbol.iterator, {
+      value: () => {
+        calls++;
+        if (calls === 2) throw new Error('boom in the walk-forward');
+        return iter();
+      },
+    });
+    return arr;
+  };
+  await runToCompletion(runner);
+  assert.equal(runner.last()!.state, 'done', runner.last()!.error ?? '');
+  const r = modelStore.current()!.refraction!;
+  assert.ok(r, 'the refraction fit itself is still recorded');
+  assert.equal(r.stress, null);
+  assert.ok(r.recordLow);
+  assert.equal(events.list().filter((e) => /refraction stress test failed \(stress line omitted\): boom/.test(e.msg)).length, 1);
+  assert.equal(events.list().filter((e) => /refraction fit failed/.test(e.msg)).length, 0);
+});

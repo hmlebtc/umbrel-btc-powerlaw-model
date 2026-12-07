@@ -12,7 +12,7 @@ import { HISTORY_FIXTURE } from './fixtures/history.js';
 import { heightsFromSnapshot } from './fixtures/heights.js';
 import { HeightStore, dayEndMs } from './heightStore.js';
 import { ModelStore } from './jobs.js';
-import { REFRACTION_MIN_POINTS, fitRefraction, linePriceAt } from './refraction.js';
+import { REFRACTION_MIN_POINTS, fitRefraction, linePriceAt, recordLowPriceAt, stressPriceAt, walkForwardStress } from './refraction.js';
 import { buildRefractionSample, buildRefractionStatus, heightNow, lastCloseOf, percentileNow, sampleChecksum, staleDaysOf } from './refractionView.js';
 import type { FitRecord, RefractionRecord } from './types.js';
 
@@ -218,4 +218,69 @@ test('B1: lastClose is the fit sample\'s last close, exact percentile + 50th lin
   // Status carries it (and null when it cannot be reproduced).
   assert.deepEqual(buildRefractionStatus(rec, store, canonical, null, NOW)!.lastClose, lc);
   assert.equal(buildRefractionStatus(rec, revised, canonical, null, NOW)!.lastClose, null);
+});
+
+// ---------------------------------------------------------------------------
+// v0.4.0: record-low and stress lines in /api/status.refraction (additive)
+// ---------------------------------------------------------------------------
+
+const V04_KEYS = ['recordLow', 'recordLowNow', 'stress', 'stressNow'];
+
+test('v0.4.0 status: record low and stress now are the engine lines at heightNow', () => {
+  const { rec, store } = fitted();
+  const stress = walkForwardStress(buildRefractionSample(store, canonical)!.sample, rec);
+  assert.ok(stress, 'fixture sample has checkpoints');
+  const full: RefractionRecord = { ...rec, stress };
+  const st = buildRefractionStatus(full, store, canonical, 60_000, NOW)!;
+  for (const k of V04_KEYS) assert.ok(k in st, `${k} missing`);
+  assert.equal(st.recordLowNow, recordLowPriceAt(full, st.heightNow));
+  assert.equal(st.stressNow, stressPriceAt(full, st.heightNow));
+  assert.deepEqual(st.recordLow, full.recordLow);
+  assert.deepEqual(st.stress, stress);
+  // below the floor, in the order the offsets say
+  assert.ok(st.recordLowNow! < st.floorNow && st.stressNow! < st.floorNow);
+  // same height rule as floorNow: the ratio to the floor is exactly the offset gap
+  assert.ok(Math.abs(Math.log10(st.stressNow! / st.floorNow) - stress!.margin) < 1e-12);
+});
+
+test('v0.4.0 status: an old model.json record keeps the v0.3.0 shape; stress null is served as null', () => {
+  const { rec, store } = fitted();
+  const { recordLow: _rl, stress: _st, ...old } = rec;
+  const before = buildRefractionStatus(old as RefractionRecord, store, canonical, 60_000, NOW)!;
+  for (const k of V04_KEYS) assert.equal(k in before, false, `${k} on an old record`);
+  // every v0.3.0 field is the same as for the same fit with the new fields
+  const withNew = buildRefractionStatus({ ...rec, stress: null }, store, canonical, 60_000, NOW)!;
+  for (const k of Object.keys(before) as Array<keyof typeof before>) assert.deepEqual(withNew[k], before[k], k);
+  assert.equal(withNew.stress, null);
+  assert.equal(withNew.stressNow, null);
+  assert.ok(typeof withNew.recordLowNow === 'number');
+  // a damaged block is never evaluated
+  const bad = buildRefractionStatus({ ...rec, recordLow: { offset: 'x' } as never, stress: { offset: 1 } as never }, store, canonical, null, NOW)!;
+  assert.equal(bad.recordLow, null);
+  assert.equal(bad.recordLowNow, null);
+  assert.equal(bad.stress, null);
+  assert.equal(bad.stressNow, null);
+});
+
+test('v0.4.0: a model.json written before v0.4.0 (refraction without the new fields) loads and serves', () => {
+  const { rec, store } = fitted();
+  const { recordLow: _rl, stress: _st, ...old } = rec;
+  const dir = mkdtempSync(join(tmpdir(), 'bpl-view-'));
+  try {
+    const legacy = {
+      fittedAt: '2026-11-01T00:00:00Z', a: -16.2, n: 5.6, A: 1, r2: 0.9, sigma: 0.3, points: 5000,
+      dataStart: '2010-08-18', dataEnd: '2026-07-10', bandMode: 'fullSample', bandOffsets: {}, includesProvisionalSpot: false, durationMs: 10,
+      refraction: old,
+    };
+    writeFileSync(join(dir, 'model.json'), JSON.stringify({ current: legacy, history: [legacy] }), 'utf8');
+    const ms = new ModelStore(dir);
+    const r = (ms.current() as FitRecord).refraction!;
+    assert.equal(r.recordLow, undefined);
+    assert.equal(r.stress, undefined);
+    const st = buildRefractionStatus(r, store, canonical, 60_000, NOW)!;
+    assert.ok(st && Number.isFinite(st.floorNow));
+    for (const k of V04_KEYS) assert.equal(k in st, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
