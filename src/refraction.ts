@@ -55,6 +55,11 @@
  * innerZFast). Grid points that round to an already-evaluated c are memoised. What
  * remains is the n tanh/pow evaluations of S per c, which the loss needs anyway. The anchor's order statistics use a deterministic quickselect
  * instead of a sort: the k-th smallest VALUE does not depend on how it is found.
+ *
+ * v0.4.0 adds two lines parallel to the anchor below the 0.1% line, both from data:
+ * the RECORD LOW (min residual of the fitted sample, set by fitRefraction) and the
+ * STRESS line (the 0.1% offset plus the walk-forward breach margin, walkForwardStress;
+ * the refit job attaches it). See the section "v0.4.0" below and the README.
  */
 
 // ---------------------------------------------------------------------------
@@ -79,6 +84,13 @@ export const REFRACTION_GRID_PCTS: readonly number[] = Object.freeze([
 /** Lines the dashboard draws, ascending. */
 export const REFRACTION_LADDER: readonly number[] = Object.freeze([0.1, 1, 5, 15, 25, 50, 75, 95, 99.9]);
 
+/** Walk-forward stress test (v0.4.0): days between checkpoints. */
+export const STRESS_SPACING_DAYS = 30;
+/** Walk-forward stress test: days after a checkpoint whose closes are tested against it. */
+export const STRESS_HORIZON_DAYS = 365;
+/** Walk-forward stress test: calendar days of history (first close included) before the first checkpoint. */
+export const STRESS_MIN_TRAINING_DAYS = 1461;
+
 /** The anchor's percentile (= 100 * 0.05, which is exactly 5 in IEEE doubles). */
 const ANCHOR_PCT = REFRACTION_ANCHOR_TAU * 100;
 /** Height scale inside the tanh: the source writes c*u/2 with u = h/100000. */
@@ -91,7 +103,7 @@ const PCT_MAX = 99.9;
 const DAY_MS = 86_400_000;
 
 // ---------------------------------------------------------------------------
-// Types (engine-local by design; src/types.ts is untouched in Phase 3)
+// Types (engine-local by design; src/types.ts re-uses them)
 // ---------------------------------------------------------------------------
 
 export interface RefractionObservation {
@@ -117,6 +129,60 @@ export interface RefractionFit {
   anchorLoss: number;
   decayLoss: number;
   shareBelowAnchor: number; // diagnostic, ~0.05
+  /**
+   * Record-low line (v0.4.0): the deepest close relative to the anchor. Set by every
+   * fitRefraction call; OPTIONAL because records persisted before v0.4.0 lack it.
+   */
+  recordLow?: RefractionRecordLow;
+  /**
+   * Stress line (v0.4.0): the walk-forward breach test (walkForwardStress). null when
+   * the sample has no usable checkpoint or the test failed; absent on records written
+   * before v0.4.0 and on a bare fitRefraction result (the job adds it).
+   */
+  stress?: RefractionStress | null;
+}
+
+/** The deepest close of the fitted sample relative to the anchor (v0.4.0). */
+export interface RefractionRecordLow {
+  /** dMin = min over the sample of r = log10(P / A(h)); the line is A(h) * 10^offset. */
+  offset: number;
+  /** Date of that close (the earliest one on a tie). */
+  date: string;
+  /** Its USD close. */
+  usd: number;
+}
+
+/** The walk-forward breach test's result (v0.4.0); see walkForwardStress. */
+export interface RefractionStress {
+  /** dStress = d(0.1%) of the full fit + margin; the line is A(h) * 10^offset. */
+  offset: number;
+  /** m = min(0, min_k s_k), log10 units, <= 0. */
+  margin: number;
+  /** Raw min_k s_k before the cap at 0 (positive = no checkpoint was ever breached). */
+  minShortfall: number;
+  /** Checkpoint T_k whose s_k is the minimum (the earliest on a tie). */
+  checkpointDate: string;
+  /** The close inside that checkpoint's horizon that set s_k, and its USD value. */
+  worstDate: string;
+  worstUsd: number;
+  /** Usable checkpoints evaluated. */
+  checkpoints: number;
+  spacingDays: number;
+  horizonDays: number;
+  minTrainingDays: number;
+}
+
+/** Anchor-only fit (v0.4.0): the anchor plus the two offsets the walk-forward needs. */
+export interface RefractionAnchorFit {
+  b0: number;
+  b1: number;
+  /** Type-8 quantile at 0.001 of the residuals: the 0.1% line's offset. */
+  d01: number;
+  /** Minimum residual. */
+  dMin: number;
+  points: number;
+  dataStart: string;
+  dataEnd: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -271,6 +337,8 @@ interface Prepared {
   h: Float64Array;
   x: Float64Array; // log10 h
   y: Float64Array; // log10 usd
+  usd: Float64Array;
+  day: Float64Array; // whole UTC days since 1970-01-01 of each date
 }
 
 /**
@@ -301,14 +369,18 @@ function prepare(sample: readonly RefractionObservation[]): Prepared {
   const h = new Float64Array(n);
   const x = new Float64Array(n);
   const y = new Float64Array(n);
+  const usd = new Float64Array(n);
+  const day = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const o = rows[i] as RefractionObservation;
     dates[i] = o.date;
     h[i] = o.h;
     x[i] = Math.log10(o.h);
     y[i] = Math.log10(o.usd);
+    usd[i] = o.usd;
+    day[i] = Math.round(utcDayMs(o.date) / DAY_MS);
   }
-  return { n, dates, h, x, y };
+  return { n, dates, h, x, y, usd, day };
 }
 
 // ---------------------------------------------------------------------------
@@ -748,11 +820,13 @@ function fitPrepared(p: Prepared, mode: DecayMode): { fit: RefractionFit; evals:
   const r = new Float64Array(n);
   let anchorLoss = 0;
   let below = 0;
+  let iMin = 0;
   for (let i = 0; i < n; i++) {
     const ri = (y[i] as number) - (b0 + b1 * (x[i] as number));
     r[i] = ri;
     anchorLoss += pin(ri, REFRACTION_ANCHOR_TAU);
     if (ri < 0) below++;
+    if (ri < (r[iMin] as number)) iMin = i; // strict: the earliest close wins a tie
   }
 
   // Step 4: decay rate.
@@ -784,6 +858,8 @@ function fitPrepared(p: Prepared, mode: DecayMode): { fit: RefractionFit; evals:
       anchorLoss,
       decayLoss: dec.loss,
       shareBelowAnchor: below / n,
+      // rs[0] (the sorted residuals' minimum) is r[iMin]: the same double.
+      recordLow: { offset: rs[0] as number, date: p.dates[iMin] as string, usd: p.usd[iMin] as number },
     },
     evals: dec.evals,
     computed: dec.computed,
@@ -831,6 +907,191 @@ export function percentileExact(fit: RefractionFit, sample: readonly RefractionO
 }
 
 // ---------------------------------------------------------------------------
+// v0.4.0 — anchor-only fit, record-low and stress lines
+// ---------------------------------------------------------------------------
+//
+// Both new lines are parallel to the anchor, like the lines below it:
+//   record low  log10(P / A) = dMin     the deepest close of the fitted sample
+//   stress      log10(P / A) = d(0.1%) + m
+// where m <= 0 is the walk-forward margin: the furthest any close fell below a 0.1%
+// line fitted ONLY on the closes before it (walkForwardStress). Neither is a
+// percentile, and neither is a fitted constant: both come from the data at each fit.
+
+/** Anchor-only fit on the first m rows of a prepared sample (the full fit's own path). */
+function anchorOnlyPrepared(p: Prepared, m: number): RefractionAnchorFit {
+  const x = p.x.subarray(0, m);
+  const y = p.y.subarray(0, m);
+  const { b0, b1 } = fitAnchor(x, y, REFRACTION_ANCHOR_TAU);
+  const r = new Float64Array(m);
+  // same residual expression as fitPrepared
+  for (let i = 0; i < m; i++) r[i] = (y[i] as number) - (b0 + b1 * (x[i] as number));
+  r.sort();
+  return {
+    b0,
+    b1,
+    d01: quantileType8(r, 0.001),
+    dMin: r[0] as number,
+    points: m,
+    dataStart: p.dates[0] as string,
+    dataEnd: p.dates[m - 1] as string,
+  };
+}
+
+/**
+ * Fit ONLY the anchor (no decay search): the same cleaning (prepare) and exact
+ * quantile regression (fitAnchor) as fitRefraction, so b0 and b1 are bit-identical
+ * to a full fit's on the same sample; plus the 0.1% offset (type-8 quantile at 0.001
+ * of the residuals) and the minimum residual. Throws on fewer than 2 usable closes
+ * or degenerate heights. No minimum-size rule of its own (the caller decides).
+ */
+export function fitRefractionAnchor(sample: readonly RefractionObservation[]): RefractionAnchorFit {
+  const p = prepare(sample);
+  if (p.n < 2) throw new Error(`fitRefractionAnchor needs >= 2 usable closes, got ${p.n}`);
+  return anchorOnlyPrepared(p, p.n);
+}
+
+function isoOfDay(day: number): string {
+  return new Date(day * DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * The walk-forward breach test as a generator: one step per checkpoint, returning
+ * the result. Exact definition (README "Record low and stress lines"):
+ *  - D0 = date of the first close; checkpoints T_k = D0 + (STRESS_MIN_TRAINING_DAYS - 1)
+ *    + STRESS_SPACING_DAYS * k calendar days, k = 0, 1, ..., while T_k < date of the
+ *    last close (each checkpoint has at least one later close). Calendar dates, not
+ *    array indices: a gap in the series does not shift the checkpoints.
+ *  - Training set = closes dated <= T_k; anchor-only fit (b0_k, b1_k, d01_k) on it.
+ *    A checkpoint with fewer than REFRACTION_MIN_POINTS training closes is skipped.
+ *  - s_k = min over closes D with T_k < date(D) <= T_k + STRESS_HORIZON_DAYS of
+ *    log10 P_D - (b0_k + b1_k log10 h_D + d01_k). A horizon running past the end of
+ *    the data uses the closes available.
+ *  - m = min(0, min_k s_k); offset = d01Full + m. null without a usable checkpoint.
+ * Ties: the earliest checkpoint, and within it the earliest close, wins.
+ */
+/** One evaluated (or skipped) checkpoint, recorded only for the tests. */
+interface StressTraceRow {
+  checkpointDate: string;
+  training: number;
+  skipped: boolean;
+  horizonCloses: number;
+  s: number;
+  worstDate: string | null;
+}
+
+function* stressSteps(p: Prepared, d01Full: number, trace?: StressTraceRow[]): Generator<void, RefractionStress | null, void> {
+  const n = p.n;
+  if (n < 2) return null;
+  const day = p.day;
+  const d0 = day[0] as number;
+  const dLast = day[n - 1] as number;
+  let best = Infinity;
+  let bestT = NaN;
+  let bestIdx = -1;
+  let count = 0;
+  let trainEnd = 0; // rows [0, trainEnd) are dated <= T
+  for (let k = 0; ; k++) {
+    const T = d0 + (STRESS_MIN_TRAINING_DAYS - 1) + STRESS_SPACING_DAYS * k;
+    if (!(T < dLast)) break;
+    while (trainEnd < n && (day[trainEnd] as number) <= T) trainEnd++;
+    if (trainEnd < REFRACTION_MIN_POINTS) {
+      if (trace) trace.push({ checkpointDate: isoOfDay(T), training: trainEnd, skipped: true, horizonCloses: 0, s: NaN, worstDate: null });
+      yield;
+      continue;
+    }
+    const a = anchorOnlyPrepared(p, trainEnd);
+    const hEnd = T + STRESS_HORIZON_DAYS;
+    let s = Infinity;
+    let sIdx = -1;
+    let i = trainEnd;
+    for (; i < n && (day[i] as number) <= hEnd; i++) {
+      const v = (p.y[i] as number) - (a.b0 + a.b1 * (p.x[i] as number) + a.d01);
+      if (v < s) {
+        s = v;
+        sIdx = i;
+      }
+    }
+    if (trace) trace.push({ checkpointDate: isoOfDay(T), training: trainEnd, skipped: false, horizonCloses: i - trainEnd, s, worstDate: p.dates[sIdx] ?? null });
+    count++;
+    if (s < best) {
+      best = s;
+      bestT = T;
+      bestIdx = sIdx;
+    }
+    yield;
+  }
+  if (count === 0 || bestIdx < 0 || !Number.isFinite(d01Full)) return null;
+  const margin = Math.min(0, best);
+  return {
+    offset: d01Full + margin,
+    margin,
+    minShortfall: best,
+    checkpointDate: isoOfDay(bestT),
+    worstDate: p.dates[bestIdx] as string,
+    worstUsd: p.usd[bestIdx] as number,
+    checkpoints: count,
+    spacingDays: STRESS_SPACING_DAYS,
+    horizonDays: STRESS_HORIZON_DAYS,
+    minTrainingDays: STRESS_MIN_TRAINING_DAYS,
+  };
+}
+
+/**
+ * Walk-forward stress test (synchronous). `fit` supplies the full fit's 0.1% offset
+ * (offsetAt(fit, 0.1)), which the margin is added to. `sample` is cleaned exactly as
+ * fitRefraction cleans it. null when no checkpoint is usable (series too short).
+ */
+export function walkForwardStress(
+  sample: readonly RefractionObservation[],
+  fit: Pick<RefractionFit, 'gridPcts' | 'gridOffsets'>,
+): RefractionStress | null {
+  const it = stressSteps(prepare(sample), offsetAt(fit as RefractionFit, 0.1));
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * The same test, handing control back between chunks of checkpoints: `pause` is
+ * awaited after every `every` checkpoints (the job passes a setImmediate promise so
+ * HTTP requests are served during the ~0.5-2 s of anchor fits). Identical result to
+ * walkForwardStress. Kept free of timers itself so this module stays pure.
+ */
+export async function walkForwardStressAsync(
+  sample: readonly RefractionObservation[],
+  fit: Pick<RefractionFit, 'gridPcts' | 'gridOffsets'>,
+  pause: () => Promise<void>,
+  every = 10,
+): Promise<RefractionStress | null> {
+  const it = stressSteps(prepare(sample), offsetAt(fit as RefractionFit, 0.1));
+  const step = Math.max(1, Math.floor(every));
+  for (let k = 1; ; k++) {
+    const r = it.next();
+    if (r.done) return r.value;
+    if (k % step === 0) await pause();
+  }
+}
+
+/** Price of a line parallel to the anchor at log10 offset `offset`: A(h) * 10^offset. NaN on bad input. */
+export function offsetLinePriceAt(fit: Pick<RefractionFit, 'b0' | 'b1'>, offset: number, h: number): number {
+  if (!(h > 0) || !Number.isFinite(h) || !Number.isFinite(offset)) return NaN;
+  return Math.pow(10, anchorLogAt(fit, h) + offset);
+}
+
+/** Record-low line at h; NaN when the fit has no record low (a pre-v0.4.0 record). */
+export function recordLowPriceAt(fit: Pick<RefractionFit, 'b0' | 'b1' | 'recordLow'>, h: number): number {
+  const o = fit.recordLow?.offset;
+  return typeof o === 'number' ? offsetLinePriceAt(fit, o, h) : NaN;
+}
+
+/** Stress line at h; NaN when the fit has no stress result. */
+export function stressPriceAt(fit: Pick<RefractionFit, 'b0' | 'b1' | 'stress'>, h: number): number {
+  const o = fit.stress?.offset;
+  return typeof o === 'number' ? offsetLinePriceAt(fit, o, h) : NaN;
+}
+
+// ---------------------------------------------------------------------------
 // Test hooks (not part of the spec'd interface; no production caller)
 // ---------------------------------------------------------------------------
 
@@ -845,6 +1106,15 @@ export const refractionTestHooks = {
     const p = prepare(sample);
     if (p.n < REFRACTION_MIN_POINTS) throw new Error('fitWith: too few points');
     return fitPrepared(p, mode);
+  },
+  /** Every checkpoint of the walk-forward test, in order (skipped ones included). */
+  stressTrace(sample: readonly RefractionObservation[], fit: Pick<RefractionFit, 'gridPcts' | 'gridOffsets'>): { result: RefractionStress | null; rows: StressTraceRow[] } {
+    const rows: StressTraceRow[] = [];
+    const it = stressSteps(prepare(sample), offsetAt(fit as RefractionFit, 0.1), rows);
+    for (;;) {
+      const r = it.next();
+      if (r.done) return { result: r.value, rows };
+    }
   },
   decayAtC(r: readonly number[], h: readonly number[], c: number, mode: DecayMode): { loss: number; z: number; fast: boolean } {
     const rr = Float64Array.from(r);
