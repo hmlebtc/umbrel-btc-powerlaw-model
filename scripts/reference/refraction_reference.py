@@ -453,3 +453,123 @@ def share_below(F, h, usd):
     if r0 < 0:
         return 100.0 * float(np.mean(F.r < r0))
     return 100.0 * float(np.mean(F.t < r0 / float(S(h, F.c))))
+
+
+# ----------------------------------------------------------------------------- v0.4.0: record low + walk-forward stress
+# The TypeScript engine mirrors these in src/refraction.ts (fitRefractionAnchor,
+# walkForwardStress). Calendar dates are day ordinals, so gaps in a series do not
+# shift the checkpoints.
+STRESS_SPACING_DAYS = 30
+STRESS_HORIZON_DAYS = 365
+STRESS_MIN_TRAINING_DAYS = 1461
+MIN_POINTS = 730   # REFRACTION_MIN_POINTS
+
+
+def anchor_only(h, P):
+    """Anchor-only fit (no decay search): exact tau=.05 QR, then the 0.1% offset (type-8
+    quantile at 0.001 of r) and the minimum residual. Returns (b0, b1, d01, r)."""
+    x = np.log10(np.asarray(h, float)); y = np.log10(np.asarray(P, float))
+    b0, b1, _, _ = qr_1d(x, y, TAU_ANCHOR)
+    r = y - (b0 + b1 * x)
+    return b0, b1, q_type8(np.sort(r), 0.001), r
+
+
+def record_low(dates, h, P):
+    """dMin = min residual against the anchor of the full sample, with its date/close
+    (earliest on a tie). dates are day ordinals, ascending."""
+    _, _, _, r = anchor_only(h, P)
+    i = int(np.argmin(r))
+    return float(r[i]), o2d(dates[i]), float(P[i])
+
+
+def walk_forward_stress(dates, h, P, d01_full, spacing=STRESS_SPACING_DAYS, horizon=STRESS_HORIZON_DAYS,
+                        min_training=STRESS_MIN_TRAINING_DAYS, min_points=MIN_POINTS):
+    """Walk-forward breach test of the 0.1% line. dates: ascending day ordinals (unique).
+    Checkpoints T_k = D0 + (min_training - 1) + spacing*k while T_k < last date; training
+    = closes dated <= T_k (skipped below min_points); anchor-only fit on it; s_k = min of
+    y - (b0_k + b1_k x + d01_k) over closes with T_k < date <= T_k + horizon (whatever is
+    available; a checkpoint with no close in its horizon is skipped). m = min(0, min_k s_k).
+    None without a usable checkpoint."""
+    dates = np.asarray(dates); h = np.asarray(h, float); P = np.asarray(P, float)
+    x = np.log10(h); y = np.log10(P)
+    n = len(dates)
+    if n < 2:
+        return None
+    d0, dl = int(dates[0]), int(dates[-1])
+    per = []   # (T, s_k, worst index)
+    k = 0
+    while True:
+        T = d0 + (min_training - 1) + spacing * k
+        k += 1
+        if not T < dl:
+            break
+        m = int(np.searchsorted(dates, T, side="right"))
+        if m < min_points:
+            continue
+        b0, b1, d01, _ = anchor_only(h[:m], P[:m])
+        e = int(np.searchsorted(dates, T + horizon, side="right"))
+        if e <= m:
+            continue   # no close in the horizon (a gap of more than a year): not counted
+        v = y[m:e] - (b0 + b1 * x[m:e] + d01)
+        j = int(np.argmin(v))
+        per.append((T, float(v[j]), m + j))
+    if not per:
+        return None
+    a = int(np.argmin([p[1] for p in per]))
+    T, s, w = per[a]
+    margin = min(0.0, s)
+    return {
+        "offset": d01_full + margin, "margin": margin, "min_shortfall": s,
+        "checkpoint_date": o2d(T), "worst_date": o2d(dates[w]), "worst_usd": float(P[w]),
+        "checkpoints": len(per), "spacing_days": spacing, "horizon_days": horizon,
+        "min_training_days": min_training,
+        "per_checkpoint": [[o2d(t), sv] for t, sv, _ in per],
+    }
+
+
+def load_fixture_era(repo):
+    """The golden's fixture-era input, rebuilt exactly as src/refraction.test.ts does:
+    prices from src/fixtures/history.ts (MARKET_PRICE_VALUES, usd > 0), h = running sum of
+    the raw DAILY_BLOCK_COUNTS of src/fixtures/heights.ts through that date + H_OFFSET.
+    Both files are read as DATA (regex), never executed."""
+    txt = open(repo + "/src/fixtures/heights.ts").read()
+    start = re.search(r"HEIGHTS_START_DATE\s*=\s*'(\d{4}-\d{2}-\d{2})'", txt).group(1)
+    i = txt.index("DAILY_BLOCK_COUNTS"); i = txt.index("[", txt.index("=", i)); j = txt.index("];", i)
+    counts = [int(v) for v in re.findall(r"\d+", txt[i:j])]
+    cum = {}
+    run = 0
+    s0 = d2o(start)
+    for q, c in enumerate(counts):
+        run += c
+        cum[s0 + q] = run + H_OFFSET
+    dates, P = load_fixture(repo + "/src/fixtures/history.ts")
+    order = np.argsort(dates, kind="stable")
+    dates, P = dates[order], P[order]
+    h = np.array([cum[int(d)] for d in dates], dtype=float)
+    return dates, h, P
+
+
+def fixture_era_walkforward(repo):
+    """Golden block for the v0.4.0 tests: record low and walk-forward stress on the fixture era."""
+    dates, h, P = load_fixture_era(repo)
+    b0, b1, d01, r = anchor_only(h, P)
+    dmin, ddate, dusd = record_low(dates, h, P)
+    st = walk_forward_stress(dates, h, P, d01)
+    return {
+        "input": {"count": int(len(dates)), "first_date": o2d(dates[0]), "last_date": o2d(dates[-1]),
+                  "first_h": float(h[0]), "last_h": float(h[-1])},
+        "anchor": {"b0": b0, "b1": b1, "d01": d01},
+        "record_low": {"offset": dmin, "date": ddate, "usd": dusd},
+        "stress": st,
+    }
+
+
+if __name__ == "__main__":
+    # python3 -I scripts/reference/refraction_reference.py walkforward-fixture <repo> <out.json>
+    import json
+    import sys
+    if len(sys.argv) != 4 or sys.argv[1] != "walkforward-fixture":
+        sys.exit("usage: refraction_reference.py walkforward-fixture <repo> <out.json>")
+    with open(sys.argv[3], "w") as f:
+        json.dump(fixture_era_walkforward(sys.argv[2]), f, indent=1, allow_nan=False)
+    print("wrote", sys.argv[3])

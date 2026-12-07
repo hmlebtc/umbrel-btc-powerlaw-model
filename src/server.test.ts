@@ -192,7 +192,8 @@ test('/api/model + /api/status: refraction blocks appear after a refit; existing
       const st = status.refraction;
       assert.deepEqual(
         Object.keys(st).sort(),
-        ['anchorNow', 'b1', 'c', 'dataEnd', 'deviationPct', 'fairValueNow', 'floorNow', 'heightIsLive', 'heightNow', 'lastClose', 'percentile', 'points', 'priceSeries', 'staleDays', 'topNow'],
+        // v0.4.0 adds recordLow / recordLowNow / stress / stressNow (additive)
+        ['anchorNow', 'b1', 'c', 'dataEnd', 'deviationPct', 'fairValueNow', 'floorNow', 'heightIsLive', 'heightNow', 'lastClose', 'percentile', 'points', 'priceSeries', 'recordLow', 'recordLowNow', 'staleDays', 'stress', 'stressNow', 'topNow'],
       );
       assert.equal(st.b1, r.b1);
       assert.ok(st.floorNow < st.anchorNow && st.anchorNow < st.fairValueNow && st.fairValueNow < st.topNow);
@@ -995,6 +996,39 @@ test('PUT /api/settings {fitSource}: no refit, bad value is a 400; fitSource/mod
       assert.ok(bad.body.errors.some((e: string) => e.includes('fitSource')));
       assert.equal(ctx.settings.get().fitSource, 'published');
       assert.equal(ctx.jobRunner.last(), null);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('v0.4.0: /api/model.refraction and /api/status.refraction carry the record-low and stress lines (additive)', async () => {
+  const { ctx, cleanup } = buildCtx();
+  try {
+    await withServer(ctx, async (baseUrl) => {
+      await runRefit(ctx);
+      const model = (await getJSON(baseUrl, '/api/model')).body.data;
+      const r = model.refraction;
+      assert.deepEqual(Object.keys(r.recordLow).sort(), ['date', 'offset', 'usd']);
+      assert.deepEqual(Object.keys(r.stress).sort(), [
+        'checkpointDate', 'checkpoints', 'horizonDays', 'margin', 'minShortfall', 'minTrainingDays', 'offset', 'spacingDays', 'worstDate', 'worstUsd',
+      ]);
+      // the published block gets no such fields (they are this app's own lines)
+      assert.equal('recordLow' in model.published.refraction, false);
+      assert.equal('stress' in model.published.refraction, false);
+      const status = (await getJSON(baseUrl, '/api/status')).body.data;
+      const st = status.refraction;
+      assert.equal(typeof st.recordLowNow, 'number');
+      assert.equal(typeof st.stressNow, 'number');
+      assert.ok(st.stressNow < st.floorNow && st.recordLowNow < st.floorNow);
+      assert.deepEqual(st.recordLow, r.recordLow);
+      assert.deepEqual(st.stress, r.stress);
+      // floorNow and the new lines share one height: their log gap is the offset gap
+      assert.ok(Math.abs(Math.log10(st.stressNow / st.floorNow) - r.stress.margin) < 1e-9);
+      if (status.published && status.published.refraction) {
+        assert.equal('recordLowNow' in status.published.refraction, false);
+        assert.equal('stressNow' in status.published.refraction, false);
+      }
     });
   } finally {
     cleanup();

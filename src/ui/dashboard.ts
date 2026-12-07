@@ -124,6 +124,9 @@ const PAGE_HEAD: string = String.raw`<!doctype html>
   .ro-v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; word-break: break-word; }
   .ro-v.pos { color: var(--green); } .ro-v.neg { color: var(--red); }
   .ro-sub { font-size: 11.5px; color: var(--faint); margin-top: 4px; word-break: break-word; }
+  /* v0.4.0: Record low / Stress now, a second row under the floor readout */
+  .ro-extra { margin-top: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .ro-extra .ro { border-style: dashed; }
 
   .chart-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 12px; }
   .ctl-group { display: flex; align-items: center; gap: 8px; }
@@ -175,6 +178,8 @@ const PAGE_HEAD: string = String.raw`<!doctype html>
      flex item of the legend row, exactly as before the sets existed. */
   .lg-set { display: contents; }
   .lg-sw-dashed { background-image: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 6px); }
+  /* v0.4.0: the Stress line is dotted (Record low is dashed) */
+  .lg-sw-dotted { background-image: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 4px); }
   .lg-more-row { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; padding-top: 2px; }
 
   /* Info ⓘ popover system (v0.1.1) */
@@ -247,6 +252,11 @@ const PAGE_HEAD: string = String.raw`<!doctype html>
   .ptable tr.pt-fair td { font-weight: 700; background: rgba(236,236,236,0.06); }
   .ptable tr.pt-fair td:first-child { box-shadow: inset 3px 0 0 var(--trend); }
   .ptable tr.pt-spot td { border-bottom: 2px solid rgba(66,160,76,0.75); }
+  /* v0.4.0: record-low / stress rows - not percentiles, set apart under the ladder */
+  .ptable .pt-sw-dash { background-image: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px); }
+  .ptable .pt-sw-dot { background-image: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 4px); }
+  .ptable tr.pt-extra td { color: var(--muted); }
+  .ptable tr.pt-extra-first td { border-top: 1px dashed var(--border2); }
   /* Red/green vs actuals (v0.1.3): model cells tinted by whether the line sat at
      or above the year's actual close. */
   td.yt-hi { color: #42A04C; }
@@ -392,6 +402,10 @@ const PAGE_BODY: string = String.raw`</span>
       <div class="ro"><div class="ro-l"><span data-rf="Block height">Days since genesis</span> <button class="infobtn" type="button" data-help="days" aria-label="About: Days since genesis" data-rf-aria="About: Block height" aria-expanded="false">i</button></div><div class="ro-v" id="ro_days">&mdash;</div><div class="ro-sub" id="ro_days_sub" data-rf="chain height">t, epoch 2009-01-03</div></div>
       <div class="ro"><div class="ro-l">Next auto-refit <button class="infobtn" type="button" data-help="nextRefit" aria-label="About: Next auto-refit" aria-expanded="false">i</button></div><div class="ro-v" id="ro_nextRefit">&mdash;</div><div class="ro-sub" id="ro_nextRefit_sub"></div></div>
     </div>
+    <div class="ro-grid ro-extra" id="rfExtraReadouts" style="display:none">
+      <div class="ro" id="ro_rlow_tile" style="display:none"><div class="ro-l">Record low now <button class="infobtn" type="button" data-help="rfRecordLow" aria-label="About: Record low now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_rlow">&mdash;</div><div class="ro-sub" id="ro_rlow_sub"></div></div>
+      <div class="ro" id="ro_rstress_tile" style="display:none"><div class="ro-l">Stress now <button class="infobtn" type="button" data-help="rfStress" aria-label="About: Stress now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_rstress">&mdash;</div><div class="ro-sub" id="ro_rstress_sub"></div></div>
+    </div>
   </section>
 
   <section class="card" id="chartCard">
@@ -412,6 +426,8 @@ const PAGE_BODY: string = String.raw`</span>
       <p>The solid blue line is the anchor: the 5% line, a straight power of block height drawn so that price has closed below it on only 5% of days. The lines above it measure how far price has run above the anchor, and that reach shrinks as the chain grows - each one bends gradually toward the anchor, so the band narrows over time instead of keeping a constant width. The lines below the anchor (1% and the 0.1% floor) stay parallel to it.</p>
       <p>Every line is a percentile of the model's own history: price has closed below the 50% line - the model's fair value, in white - on half of all days, below the 95% line on 95% of days, and below the 0.1% floor on about one day in a thousand. The shaded zones between the lines run from cool (low in the range) to hot (high in the range); open 'More bands' for the 1/15/25/75% lines. <span id="rfExplainSources">Prices are Coin Metrics daily closes, the series the author uses. </span>Block heights come from Coin Metrics daily block counts, checked against mempool.space; the live chain tip comes from mempool.space, Blockstream and blockchain.info.</p>
       <p data-pubrf="Caveats: the published lines are frozen at one day's values and describe the past, not the future; their positions are inferred from the author's tables rather than stated by him, and a percentile read between them is an estimate. The 99.9% top rests on a handful of extreme days. The app's own price series does not move these lines. The author publishes five-year projections; everything right of 'today' is the published lines extended forward at 144 blocks a day, and the hatched area from ~2040 marks the far range, well beyond anything he has published. Not financial advice.">Caveats: the lines are calibrated on the same history they describe, so they are descriptions of the past, not guarantees about the future. The 99.9% top rests on a handful of extreme days. If Coin Metrics prices are unavailable the app falls back to its own price series, which moves the top line by several percent (the corner note says which series is in use). The author publishes five-year projections; everything right of 'today' is the fitted model extended forward at 144 blocks a day, and the hatched area from ~2040 marks the far range, well beyond anything he has published. Not financial advice.</p>
+      <p id="rfExplainRecordLow" data-pub="Record low and Stress lines: shown in Live refit only. They are this app's own constructs, computed from its live refit, not numbers the author publishes, so they are not drawn with published values.">Record low (dashed grey, below the 0.1% floor): the deepest daily close on record relative to the anchor, drawn parallel to the anchor. It is not a percentile. It is recomputed at every refit: a close that falls further below the anchor than any before pulls the line down to it, and the line also shifts slightly whenever the anchor itself is refitted. Because the anchor moves, even which day holds the record can change at a refit.</p>
+      <p id="rfExplainStress">Stress (dotted rose): the 0.1% line lowered by the largest amount by which any past close fell under a 0.1% line fitted only on the data before it. The app re-fits that line every 30 days, starting after four years of history, and checks the closes of the following year against it; the worst miss sets how far the stress line sits below today's 0.1% line. Both lines are records of what has happened, not guarantees: they are recomputed at every refit, and daily closes can go lower.</p>
       <p>The oscillator below divides price by the fair value (1.0x = exactly on the 50% line), with the other visible lines as guide curves. Drag to move around the chart, hold Shift and drag to select a range to zoom into, scroll to zoom at the cursor, and double-click to reset the view.</p>
     </div>
     <div class="chart-controls">
@@ -473,6 +489,8 @@ const PAGE_BODY: string = String.raw`</span>
         <button class="lg-band" type="button" id="lg_r50" data-rfline="r50" aria-pressed="true" aria-label="Toggle the 50% fair value line"><span class="lg-sw" style="background:#ececec;height:4px"></span>50% fair value</button>
         <button class="lg-band" type="button" id="lg_r95" data-rfline="r95" aria-pressed="true" aria-label="Toggle the 95% line"><span class="lg-sw lg-sw-dashed" style="color:#ff9f43"></span>95%</button>
         <button class="lg-band" type="button" id="lg_r999" data-rfline="r999" aria-pressed="true" aria-label="Toggle the 99.9% top line"><span class="lg-sw" style="background:#ff5c7a"></span>99.9% top</button>
+        <button class="lg-band" type="button" id="lg_rlow" data-rfline="rlow" aria-pressed="true" aria-label="Toggle the record low line" style="display:none"><span class="lg-sw lg-sw-dash" style="color:#94a3b8"></span>Record low</button>
+        <button class="lg-band" type="button" id="lg_rstress" data-rfline="rstress" aria-pressed="true" aria-label="Toggle the stress line" style="display:none"><span class="lg-sw lg-sw-dotted" style="color:#c48b9f"></span>Stress</button>
       </span>
       <button class="lg-more" type="button" id="moreBandsToggle" aria-expanded="false" aria-controls="moreBandsRow">More bands <span class="lg-more-chev" id="moreBandsChev">&#9662;</span></button>
       <span class="lg-more-row" id="moreBandsRow" style="display:none">
@@ -596,6 +614,8 @@ const PAGE_BODY: string = String.raw`</span>
               <th scope="col">75%</th>
               <th scope="col">95%</th>
               <th scope="col">99.9%</th>
+              <th scope="col" id="ytHeadRfPrice_rlow" style="display:none">Record low</th>
+              <th scope="col" id="ytHeadRfPrice_rstress" style="display:none">Stress</th>
             </tr>
             <tr id="ytHeadPubPrice" style="display:none">
               <th scope="col">Year</th>
@@ -618,6 +638,8 @@ const PAGE_BODY: string = String.raw`</span>
               <th scope="col">75%</th>
               <th scope="col">95%</th>
               <th scope="col">99.9%</th>
+              <th scope="col" id="ytHeadRfHoldings_rlow" style="display:none">Record low</th>
+              <th scope="col" id="ytHeadRfHoldings_rstress" style="display:none">Stress</th>
             </tr>
           </thead>
           <tbody id="yearTableRows"></tbody>

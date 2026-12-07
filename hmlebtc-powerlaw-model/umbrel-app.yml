@@ -6,7 +6,7 @@ manifestVersion: 1
 id: hmlebtc-powerlaw-model
 category: finance
 name: BTC Power Law Model
-version: "0.3.0"
+version: "0.4.0"
 tagline: Bitcoin power law and Refraction models, refit from live data by default, projected to 2045
 icon: https://raw.githubusercontent.com/hmlebtc/umbrel-btc-powerlaw-model/main/assets/icon-512.png
 # Umbrel renders the description literally - each paragraph is one physical
@@ -31,6 +31,33 @@ defaultPassword: ""
 submitter: hmlebtc
 submission: https://github.com/hmlebtc/umbrel-btc-powerlaw-model
 releaseNotes: |
+  v0.4.0 - two new lines under the Refraction model's 0.1% floor: Record low and Stress.
+
+  In the Refraction view with Values set to Live refit, the chart now draws two muted lines below
+  the 0.1% line, Record low dashed and Stress dotted, each with its own legend toggle. They also appear as two rows at the bottom of the
+  percentile table, as the last two columns of the year-end table and its CSV export, and as two
+  readouts under the floor. Neither line is a percentile. Both run parallel to the 5% anchor, and
+  both are computed from the data at every refit; no number is hard-coded.
+
+  Record low is the deepest daily close on record relative to the anchor. It is recomputed at every
+  refit: a close that falls further below the anchor than any before pulls the line down to it, and
+  the line also shifts slightly whenever the anchor itself is refitted. Stress is the 0.1% line lowered by the largest amount by which any past close fell
+  under a 0.1% line fitted only on the data before it: the app re-fits that earlier line every 30
+  days, starting after four years of history, and checks the closes of the following year against
+  it. As an example, computed on Coin Metrics data through 6 December 2026, at the same block height
+  the 0.1% line was $53,384, the record low $42,871 (set by the 5 December 2026 close of $42,835) and
+  the stress line $37,281 (the worst miss was the close of 24 August 2015, about 30% under the line
+  fitted through 13 April 2015). Both lines are records of what has happened, not guarantees, and
+  daily closes can go lower.
+
+  The two lines are this app's own constructs, not numbers the model's author publishes, so they
+  are shown in Live refit only; with Values set to Published they are left out. They appear after
+  the first refit following this update: a model saved by an earlier version has neither line, and
+  the page simply leaves them out until the next refit. The extra test adds a few hundred
+  milliseconds to each refit on a desktop machine and somewhat more on a Raspberry Pi; the
+  dashboard stays responsive while it runs. No data or settings migration needed. Not financial
+  advice.
+
   v0.3.0 - a Values switch: the app's own live refit, or the models' published numbers.
 
   A new Values control (Live refit | Published) sits next to the Model switch, and the same choice is

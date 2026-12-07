@@ -1,7 +1,15 @@
 """Generate src/fixtures/refractionGolden.ts from the reference implementation's golden JSON.
 
-Usage: python3 -I scripts/gen_refraction_golden_ts.py <refraction_golden.json> <out.ts>
+Usage: python3 -I scripts/gen_refraction_golden_ts.py <refraction_golden.json> <out.ts> [<walkforward.json>]
        e.g. ... refraction_golden.json src/fixtures/refractionGolden.ts
+       python3 -I scripts/gen_refraction_golden_ts.py --walkforward <walkforward.json> <out.ts>
+
+--walkforward (v0.4.0) rewrites ONLY the generated FIXTURE_ERA_WALKFORWARD block of an existing
+out.ts (between the BEGIN/END walkforward markers; appended if absent) and leaves every other line
+untouched. Its input is written by the reference:
+       python3 -I scripts/reference/refraction_reference.py walkforward-fixture . walkforward.json
+(record low and walk-forward stress on the same fixture-era input). The full mode emits the same
+block when given the walkforward JSON as a third argument.
 
 INPUT: the golden JSON written by the Python reference (scripts/reference/refraction_reference.py,
 numpy/scipy) when it was run on the fixture-era data and on the 24/25 Nov 2026 Coin Metrics
@@ -34,10 +42,70 @@ def keyed(d):
     return "[" + ", ".join("[%s, %s]" % (js(k if k != int(k) else int(k)), js(v)) for k, v in items) + "]"
 
 
+WF_BEGIN = "// ---- BEGIN GENERATED walkforward (gen_refraction_golden_ts.py --walkforward) ----"
+WF_END = "// ---- END GENERATED walkforward ----"
+
+
+def walkforward_block(wf_path):
+    raw = open(wf_path, "rb").read()
+    sha = hashlib.sha256(raw).hexdigest()
+    W = json.loads(raw)
+    rl = W["record_low"]
+    st = W["stress"]
+    inp = W["input"]
+    out = []
+    w = out.append
+    w(WF_BEGIN)
+    w("/**")
+    w(" * v0.4.0 record low and walk-forward stress on the fixture-era input (the same rebuilt input as")
+    w(" * FIXTURE_ERA). SOURCE: walkforward JSON (sha256 %s) written by" % sha)
+    w(" * `refraction_reference.py walkforward-fixture` (numpy). Do not edit by hand.")
+    w(" */")
+    w("export const FIXTURE_ERA_WALKFORWARD = {")
+    w("  input: { count: %s, firstDate: %s, lastDate: %s }," % (js(inp["count"]), js(inp["first_date"]), js(inp["last_date"])))
+    w("  anchor: { b0: %s, b1: %s, d01: %s }," % (js(W["anchor"]["b0"]), js(W["anchor"]["b1"]), js(W["anchor"]["d01"])))
+    w("  recordLow: { offset: %s, date: %s, usd: %s }," % (js(rl["offset"]), js(rl["date"]), js(rl["usd"])))
+    if st is None:
+        w("  stress: null,")
+    else:
+        w("  stress: {")
+        for k_ts, k in [("offset", "offset"), ("margin", "margin"), ("minShortfall", "min_shortfall"),
+                        ("checkpointDate", "checkpoint_date"), ("worstDate", "worst_date"), ("worstUsd", "worst_usd"),
+                        ("checkpoints", "checkpoints"), ("spacingDays", "spacing_days"), ("horizonDays", "horizon_days"),
+                        ("minTrainingDays", "min_training_days")]:
+            w("    %s: %s," % (k_ts, js(st[k])))
+        w("    /** [checkpoint date, s_k] for every usable checkpoint, in order. */")
+        w("    perCheckpoint: [")
+        for d, v in st["per_checkpoint"]:
+            w("      [%s, %s]," % (js(d), js(v)))
+        w("    ] as ReadonlyArray<readonly [string, number]>,")
+        w("  },")
+    w("} as const;")
+    w(WF_END)
+    return out
+
+
+def splice_walkforward(wf_path, out_path):
+    block = "\n".join(walkforward_block(wf_path))
+    txt = open(out_path).read()
+    if WF_BEGIN in txt:
+        i = txt.index(WF_BEGIN)
+        j = txt.index(WF_END, i) + len(WF_END)
+        txt = txt[:i] + block + txt[j:]
+    else:
+        txt = txt.rstrip("\n") + "\n\n" + block + "\n"
+    open(out_path, "w").write(txt)
+    print("wrote", out_path, "(walkforward block)")
+
+
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) == 4 and sys.argv[1] == "--walkforward":
+        splice_walkforward(sys.argv[2], sys.argv[3])
+        return
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     golden_path, out_path = sys.argv[1], sys.argv[2]
+    wf_path = sys.argv[3] if len(sys.argv) == 4 else None
     raw = open(golden_path, "rb").read()
     sha = hashlib.sha256(raw).hexdigest()
     G = json.loads(raw)
@@ -154,6 +222,9 @@ def main():
               "  /** Worst relative error numeric-check.md reports for this reconstruction. */\n"
               "  reportedWorstRel: 7.69e-5,")
 
+    if wf_path:
+        w("")
+        out.extend(walkforward_block(wf_path))
     open(out_path, "w").write("\n".join(out))
     print("wrote", out_path)
 

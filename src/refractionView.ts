@@ -13,7 +13,11 @@ import {
   linePriceAt,
   percentileExact,
   percentileOf,
+  recordLowPriceAt,
+  stressPriceAt,
   type RefractionObservation,
+  type RefractionRecordLow,
+  type RefractionStress,
 } from './refraction.js';
 import type { DailyObservation, PriceSeriesKind, RefractionRecord, StatusLastClose, StatusRefraction } from './types.js';
 
@@ -223,6 +227,12 @@ export function buildRefractionStatus(
   const anchorNow = linePriceAt(record, 5, height);
   const topNow = linePriceAt(record, 99.9, height);
   if (![fairValueNow, floorNow, anchorNow, topNow].every((v) => Number.isFinite(v))) return null;
+  // v0.4.0 (additive): the record-low and stress lines under the same height rule;
+  // null on a record that predates them (or has no stress result).
+  const recordLow = validRecordLow(record);
+  const stress = validStress(record);
+  const recordLowNow = recordLow ? recordLowPriceAt({ b0: record.b0, b1: record.b1, recordLow }, height) : NaN;
+  const stressNow = stress ? stressPriceAt({ b0: record.b0, b1: record.b1, stress }, height) : NaN;
   const hasSpot = spotUsd !== null && spotUsd > 0;
   return {
     heightNow: height,
@@ -233,6 +243,9 @@ export function buildRefractionStatus(
     floorNow,
     anchorNow,
     topNow,
+    // present only on a record that carries them (an old model.json keeps its v0.3.0 shape)
+    ...(hasKey(record, 'recordLow') ? { recordLow, recordLowNow: Number.isFinite(recordLowNow) ? recordLowNow : null } : {}),
+    ...(hasKey(record, 'stress') ? { stress, stressNow: Number.isFinite(stressNow) ? stressNow : null } : {}),
     deviationPct: hasSpot ? ((spotUsd - fairValueNow) / fairValueNow) * 100 : null,
     percentile: hasSpot ? percentileNow(record, heightStore, canonical, height, spotUsd) : null,
     b1: record.b1,
@@ -240,5 +253,43 @@ export function buildRefractionStatus(
     points: record.points,
     dataEnd: record.dataEnd,
     priceSeries: record.priceSeries,
+  };
+}
+
+function hasKey(record: RefractionRecord, k: 'recordLow' | 'stress'): boolean {
+  return Object.prototype.hasOwnProperty.call(record, k) && (record as unknown as Record<string, unknown>)[k] !== undefined;
+}
+
+/**
+ * The record's record low when it is well-formed, else null (v0.4.0). A model.json
+ * written before v0.4.0 has none; a damaged one must not reach the evaluators.
+ */
+export function validRecordLow(record: RefractionRecord): RefractionRecordLow | null {
+  const r = (record as { recordLow?: unknown }).recordLow as Partial<RefractionRecordLow> | null | undefined;
+  if (!r || typeof r !== 'object') return null;
+  if (typeof r.offset !== 'number' || !Number.isFinite(r.offset)) return null;
+  if (typeof r.date !== 'string' || typeof r.usd !== 'number' || !Number.isFinite(r.usd)) return null;
+  return { offset: r.offset, date: r.date, usd: r.usd };
+}
+
+/** The record's stress result when it is well-formed, else null (v0.4.0). */
+export function validStress(record: RefractionRecord): RefractionStress | null {
+  const s = (record as { stress?: unknown }).stress as Partial<RefractionStress> | null | undefined;
+  if (!s || typeof s !== 'object') return null;
+  const nums = [s.offset, s.margin, s.minShortfall, s.worstUsd, s.checkpoints, s.spacingDays, s.horizonDays, s.minTrainingDays];
+  if (!nums.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+  if (typeof s.checkpointDate !== 'string' || typeof s.worstDate !== 'string') return null;
+  const v = s as RefractionStress;
+  return {
+    offset: v.offset,
+    margin: v.margin,
+    minShortfall: v.minShortfall,
+    checkpointDate: v.checkpointDate,
+    worstDate: v.worstDate,
+    worstUsd: v.worstUsd,
+    checkpoints: v.checkpoints,
+    spacingDays: v.spacingDays,
+    horizonDays: v.horizonDays,
+    minTrainingDays: v.minTrainingDays,
   };
 }

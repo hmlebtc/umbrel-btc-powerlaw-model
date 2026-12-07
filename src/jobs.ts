@@ -19,7 +19,7 @@ import type { EventLog } from './events.js';
 import { heightsFromSnapshot } from './fixtures/heights.js';
 import { addDays, dayEndMs, planBlockCountFetch, reconcileHeights, utcDateOf, type HeightInputs, type HeightStore } from './heightStore.js';
 import { fit } from './model.js';
-import { REFRACTION_MIN_POINTS, fitRefraction } from './refraction.js';
+import { REFRACTION_MIN_POINTS, fitRefraction, walkForwardStressAsync, type RefractionStress } from './refraction.js';
 import { buildRefractionSample, sampleChecksum, staleDaysOf } from './refractionView.js';
 import { PriceStore, resolveRecentDay, type RecentCandidate } from './priceStore.js';
 import { isSourceEnabled, type SourceRegistry } from './sources/types.js';
@@ -440,7 +440,8 @@ export class JobRunner {
 
   /**
    * Fit the Refraction model on the completed closes (spec 5.2). Yields to the event
-   * loop first so pending HTTP requests are served before the synchronous ~0.3 s fit.
+   * loop first so pending HTTP requests are served before the synchronous ~0.3 s fit,
+   * then runs the v0.4.0 walk-forward stress test in chunks (it yields between them).
    * Never throws: no heights at all => null silently (v0.1.8 behaviour); too little
    * data or an engine failure => null plus one activity event.
    */
@@ -460,7 +461,16 @@ export class JobRunner {
       const fitMs = Date.now() - started;
       const stale = staleDaysOf(f.dataEnd, Date.now());
       if (stale > 3) ev.add('refit', `refraction fit ends ${f.dataEnd}, ${stale} days behind yesterday (${built.priceSeries} series)`);
-      return { ...f, priceSeries: built.priceSeries, fitMs, sampleChecksum: sampleChecksum(built.sample) };
+      // v0.4.0 stress line: ~150 anchor-only fits, yielding to the event loop every 10
+      // checkpoints. A failure here never fails the fit: the line is simply not drawn.
+      let stress: RefractionStress | null = null;
+      try {
+        stress = await walkForwardStressAsync(built.sample, f, () => new Promise<void>((resolve) => setImmediate(resolve)), 10);
+      } catch (e) {
+        stress = null;
+        ev.add('refit', `refraction stress test failed (stress line omitted): ${e instanceof Error ? e.message : String(e)}`);
+      }
+      return { ...f, stress, priceSeries: built.priceSeries, fitMs, sampleChecksum: sampleChecksum(built.sample) };
     } catch (e) {
       ev.add('refit', `refraction fit failed: ${e instanceof Error ? e.message : String(e)}`);
       return null;
