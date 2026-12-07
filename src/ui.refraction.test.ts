@@ -1357,7 +1357,7 @@ test("v0.4.0 Published: no extra lines, chips, rows, columns or readouts; the ex
 test("v0.4.0 explainer wording: what each line is, the walk-forward rule, and that closes can go lower", () => {
   for (const p of [
     "the deepest daily close on record relative to the anchor",
-    "It moves whenever a new record is set",
+    "It is recomputed at every refit: a close that falls further below the anchor than any before pulls the line down to it, and the line also shifts slightly whenever the anchor itself is refitted.",
     "the 0.1% line lowered by the largest amount by which any past close fell under a 0.1% line fitted only on the data before it",
     "every 30 days, starting after four years of history, and checks the closes of the following year",
     "records of what has happened, not guarantees",
@@ -1405,4 +1405,96 @@ test("v0.4.0 legend chips: present in the shell, wired like the ladder chips, hi
     const i = DASHBOARD_HTML.indexOf('id="lg_' + k + '"');
     assert.ok(DASHBOARD_HTML.slice(i, DASHBOARD_HTML.indexOf(">", i)).includes('style="display:none"'), k + " hidden until a fit has it");
   }
+});
+
+// ---- v0.4.0 review: nothing new may linger after a Model or Values switch --------
+
+test("v0.4.0: Record low / Stress readouts, chips, rows and columns follow Model and Values switches without a reload", async () => {
+  const b = await boot({ model: "refraction", rfRecord: RF_RECORD_V04, statusRf: STATUS_RF_V04 });
+  const shown = (label: string): void => {
+    assert.equal(modeOf(b), "refraction", label);
+    assert.equal(valuesOf(b), "live", label);
+    assert.equal(b.el("rfExtraReadouts").style.display, "", label + ": readouts");
+    assert.equal(b.el("ro_rlow_tile").style.display, "", label);
+    assert.equal(b.el("ro_rstress_tile").style.display, "", label);
+    assert.equal(b.el("lg_rlow").style.display, "", label + ": chip");
+    assert.equal(b.el("lg_rstress").style.display, "", label + ": chip");
+    assert.equal(b.el("ytHeadRfPrice_rlow").style.display, "", label + ": column");
+    assert.equal(ptRows(b).length, 11, label + ": table rows");
+    assert.equal(b.el("rfExplainStress").style.display, "", label + ": explainer");
+  };
+  const hidden = (label: string): void => {
+    assert.equal(b.el("rfExtraReadouts").style.display, "none", label + ": readouts still on screen");
+    assert.equal(b.el("ro_rlow_tile").style.display, "none", label);
+    assert.equal(b.el("ro_rstress_tile").style.display, "none", label);
+    assert.equal(b.el("ytHeadRfPrice_rlow").style.display, "none", label + ": column header");
+    assert.equal(b.el("ytHeadRfHoldings_rstress").style.display, "none", label + ": column header");
+    const r2030 = b.el("yearTableRows").innerHTML.split("</tr>").find((r) => r.includes("<td>2030</td>")) as string;
+    assert.ok(!r2030 || !r2030.includes(usd(stressPriceAt(FIT_V04, NOW_H + 144 * Math.round((Date.UTC(2030, 11, 31) - Date.UTC(2026, 10, 27)) / 86400000)))), label + ": stress cell");
+  };
+  shown("Refraction / Live");
+  // Refraction -> Power law (Live)
+  click(b, "model_powerLaw"); await b.flush();
+  assert.equal(modeOf(b), "powerLaw");
+  hidden("Power law / Live");
+  assert.equal(b.el("rfLegendMain").style.display, "none", "the Refraction chips (incl. the new ones) are hidden with their set");
+  assert.equal(b.el("pctTableCard").style.display, "none");
+  statusPoll(b)(); await b.flush();
+  hidden("Power law / Live after a status poll");
+  // back to Refraction (Live)
+  click(b, "model_refraction"); await b.flush();
+  shown("Refraction / Live again");
+  // Values -> Published while in Refraction
+  click(b, "values_published"); await b.flush();
+  assert.equal(valuesOf(b), "published");
+  hidden("Refraction / Published");
+  assert.equal(b.el("lg_rlow").style.display, "none");
+  assert.equal(b.el("lg_rstress").style.display, "none");
+  assert.equal(ptRows(b).length, 9);
+  assert.equal(b.el("rfExplainStress").style.display, "none");
+  statusPoll(b)(); await b.flush();
+  hidden("Refraction / Published after a status poll");
+  // Power law + Published
+  click(b, "model_powerLaw"); await b.flush();
+  assert.equal(modeOf(b), "powerLaw");
+  assert.equal(valuesOf(b), "published");
+  hidden("Power law / Published");
+  // and all the way back
+  click(b, "values_live"); await b.flush();
+  click(b, "model_refraction"); await b.flush();
+  shown("Refraction / Live, round trip");
+});
+
+test("v0.4.0: Power law + Published from the start never shows the new readouts", async () => {
+  const b = await boot({ model: "powerLaw", fitSource: "published", rfRecord: RF_RECORD_V04, statusRf: STATUS_RF_V04 });
+  assert.equal(modeOf(b), "powerLaw");
+  assert.equal(valuesOf(b), "published");
+  assert.notEqual(b.el("rfExtraReadouts").style.display, "");
+  assert.notEqual(b.el("lg_rlow").style.display, "");
+});
+
+test("v0.4.0 chart: the extra lines leave with a switch to Power law or to the published set (no reload)", () => {
+  const v04 = { ...PL_MODEL, refraction: RF_RECORD_V04 };
+  const toPl = paintWith(v04, (c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); c.redraw!(undefined); c.setMode!("powerLaw"); });
+  assert.equal(strokesIn(toPl, EXTRA_COLORS), 0, "power law draws no Record low / Stress");
+  const toPub = paintWith(v04, (c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); c.redraw!(undefined); c.setModel!(PUB_PL_PAYLOAD); });
+  assert.equal(strokesIn(toPub, EXTRA_COLORS), 0, "the published set has no Record low / Stress");
+  assert.equal(strokesIn(toPub, RF_COLORS), 5, "the published ladder is still drawn");
+  const back = paintWith(v04, (c) => { c.setHeights!(HEIGHTS_API); c.setNow!(NOW_REF); c.setMode!("refraction"); c.setModel!(PUB_PL_PAYLOAD); c.redraw!(undefined); c.setModel!(v04); });
+  assert.equal(strokesIn(back, EXTRA_COLORS), 2, "and they return with the live fit");
+});
+
+test("v0.4.0 styles: Record low dashed, Stress dotted, the same in chart, legend and table swatch", async () => {
+  const RF = loadRF() as unknown as { EXTRA_LINES: Array<{ key: string; dash: number[]; pattern: string }> };
+  const byKey = Object.fromEntries(RF.EXTRA_LINES.map((l) => [l.key, l]));
+  assert.equal(byKey.rlow!.pattern, "dash");
+  assert.equal(byKey.rstress!.pattern, "dot");
+  assert.ok(byKey.rstress!.dash[0]! < byKey.rlow!.dash[0]!, "the stress dash is the short (dotted) one");
+  assert.ok(DASHBOARD_HTML.includes('<span class="lg-sw lg-sw-dash" style="color:#94a3b8"></span>Record low'));
+  assert.ok(DASHBOARD_HTML.includes('<span class="lg-sw lg-sw-dotted" style="color:#c48b9f"></span>Stress'));
+  assert.ok(DASHBOARD_HTML.includes("Record low (dashed grey") && DASHBOARD_HTML.includes("Stress (dotted rose)"));
+  const b = await boot({ model: "refraction", rfRecord: RF_RECORD_V04, statusRf: STATUS_RF_V04 });
+  const rows = ptRows(b);
+  assert.ok((rows[9] as string).includes("pt-sw-dash"));
+  assert.ok((rows[10] as string).includes("pt-sw-dot"));
 });

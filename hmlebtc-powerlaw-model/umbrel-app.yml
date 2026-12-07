@@ -33,14 +33,15 @@ submission: https://github.com/hmlebtc/umbrel-btc-powerlaw-model
 releaseNotes: |
   v0.4.0 - two new lines under the Refraction model's 0.1% floor: Record low and Stress.
 
-  In the Refraction view with Values set to Live refit, the chart now draws two dashed lines below
-  the 0.1% line, each with its own legend toggle. They also appear as two rows at the bottom of the
+  In the Refraction view with Values set to Live refit, the chart now draws two muted lines below
+  the 0.1% line, Record low dashed and Stress dotted, each with its own legend toggle. They also appear as two rows at the bottom of the
   percentile table, as the last two columns of the year-end table and its CSV export, and as two
   readouts under the floor. Neither line is a percentile. Both run parallel to the 5% anchor, and
   both are computed from the data at every refit; no number is hard-coded.
 
-  Record low is the deepest daily close on record relative to the anchor. It moves whenever a new
-  record is set. Stress is the 0.1% line lowered by the largest amount by which any past close fell
+  Record low is the deepest daily close on record relative to the anchor. It is recomputed at every
+  refit: a close that falls further below the anchor than any before pulls the line down to it, and
+  the line also shifts slightly whenever the anchor itself is refitted. Stress is the 0.1% line lowered by the largest amount by which any past close fell
   under a 0.1% line fitted only on the data before it: the app re-fits that earlier line every 30
   days, starting after four years of history, and checks the closes of the following year against
   it. As an example, computed on Coin Metrics data through 6 December 2026, at the same block height

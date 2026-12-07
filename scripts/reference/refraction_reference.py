@@ -488,7 +488,8 @@ def walk_forward_stress(dates, h, P, d01_full, spacing=STRESS_SPACING_DAYS, hori
     Checkpoints T_k = D0 + (min_training - 1) + spacing*k while T_k < last date; training
     = closes dated <= T_k (skipped below min_points); anchor-only fit on it; s_k = min of
     y - (b0_k + b1_k x + d01_k) over closes with T_k < date <= T_k + horizon (whatever is
-    available). m = min(0, min_k s_k). None without a usable checkpoint."""
+    available; a checkpoint with no close in its horizon is skipped). m = min(0, min_k s_k).
+    None without a usable checkpoint."""
     dates = np.asarray(dates); h = np.asarray(h, float); P = np.asarray(P, float)
     x = np.log10(h); y = np.log10(P)
     n = len(dates)
@@ -507,6 +508,8 @@ def walk_forward_stress(dates, h, P, d01_full, spacing=STRESS_SPACING_DAYS, hori
             continue
         b0, b1, d01, _ = anchor_only(h[:m], P[:m])
         e = int(np.searchsorted(dates, T + horizon, side="right"))
+        if e <= m:
+            continue   # no close in the horizon (a gap of more than a year): not counted
         v = y[m:e] - (b0 + b1 * x[m:e] + d01)
         j = int(np.argmin(v))
         per.append((T, float(v[j]), m + j))

@@ -165,7 +165,7 @@ export interface RefractionStress {
   /** The close inside that checkpoint's horizon that set s_k, and its USD value. */
   worstDate: string;
   worstUsd: number;
-  /** Usable checkpoints evaluated. */
+  /** Usable checkpoints evaluated: enough training closes and at least one close in the horizon. */
   checkpoints: number;
   spacingDays: number;
   horizonDays: number;
@@ -965,7 +965,8 @@ function isoOfDay(day: number): string {
  *    A checkpoint with fewer than REFRACTION_MIN_POINTS training closes is skipped.
  *  - s_k = min over closes D with T_k < date(D) <= T_k + STRESS_HORIZON_DAYS of
  *    log10 P_D - (b0_k + b1_k log10 h_D + d01_k). A horizon running past the end of
- *    the data uses the closes available.
+ *    the data uses the closes available; a checkpoint with NO close in its horizon
+ *    (a gap of more than a year) is skipped and not counted.
  *  - m = min(0, min_k s_k); offset = d01Full + m. null without a usable checkpoint.
  * Ties: the earliest checkpoint, and within it the earliest close, wins.
  */
@@ -1011,7 +1012,14 @@ function* stressSteps(p: Prepared, d01Full: number, trace?: StressTraceRow[]): G
         sIdx = i;
       }
     }
-    if (trace) trace.push({ checkpointDate: isoOfDay(T), training: trainEnd, skipped: false, horizonCloses: i - trainEnd, s, worstDate: p.dates[sIdx] ?? null });
+    // A checkpoint with no close in its horizon (a gap of more than a year in the
+    // series) tests nothing: it is skipped and not counted.
+    const empty = sIdx < 0;
+    if (trace) trace.push({ checkpointDate: isoOfDay(T), training: trainEnd, skipped: empty, horizonCloses: i - trainEnd, s, worstDate: empty ? null : (p.dates[sIdx] as string) });
+    if (empty) {
+      yield;
+      continue;
+    }
     count++;
     if (s < best) {
       best = s;

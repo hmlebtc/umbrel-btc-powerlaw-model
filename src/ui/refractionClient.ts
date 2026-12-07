@@ -66,11 +66,12 @@ var RF = (function () {
   // offset the server computes at each refit (fit.recordLow.offset, fit.stress.offset);
   // offsetAt / linePriceAt never see them (offsetAt clamps every pct <= 0.1 to the
   // lowest grid offset), so they have their own path: extraOffset / extraPriceAt.
-  // Dashed and muted so they read as reference rails, not ladder lines. A fit without
+  // Muted, and broken (Record low dashed, Stress dotted: "pattern" names it for the
+  // swatches), so they read as reference rails, not ladder lines. A fit without
   // the field (published set, or a model.json written before v0.4.0) has no such line.
   var EXTRA_LINES = [
-    { key: "rlow", field: "recordLow", name: "Record low", color: "#94A3B8", dash: [7, 4], w: 1.3, def: true },
-    { key: "rstress", field: "stress", name: "Stress", color: "#C48B9F", dash: [2, 3], w: 1.3, def: true }
+    { key: "rlow", field: "recordLow", name: "Record low", color: "#94A3B8", dash: [7, 4], pattern: "dash", w: 1.3, def: true },
+    { key: "rstress", field: "stress", name: "Stress", color: "#C48B9F", dash: [2, 3], pattern: "dot", w: 1.3, def: true }
   ];
 
   function isNum(v) { return typeof v === "number" && isFinite(v); }

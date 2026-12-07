@@ -344,3 +344,22 @@ test('determinism: two runs are identical', () => {
   const f = fit();
   assert.deepEqual(walkForwardStress(SAMPLE, f), walkForwardStress(SAMPLE, f));
 });
+
+test('a checkpoint with no close in its horizon (a gap of more than a year) is skipped and not counted', () => {
+  // 2600 days with a 500-day hole: some checkpoints fall in the hole and see nothing
+  const s = synthetic({ days: 2600, drop: (i) => i >= 1700 && i < 2200 });
+  const f = anchorFit(s);
+  const { result, rows } = refractionTestHooks.stressTrace(s, f);
+  const empty = rows.filter((r) => r.horizonCloses === 0);
+  assert.ok(empty.length >= 3, `expected empty-horizon checkpoints, got ${empty.length}`);
+  for (const r of empty) {
+    assert.equal(r.skipped, true, r.checkpointDate);
+    assert.equal(r.worstDate, null);
+  }
+  const used = rows.filter((r) => !r.skipped);
+  assert.ok(used.every((r) => r.horizonCloses > 0));
+  assert.equal(result!.checkpoints, used.length);
+  assert.equal(result!.checkpoints, rows.length - empty.length);
+  // the async path counts the same
+  assert.deepEqual(walkForwardStress(s, f), result);
+});

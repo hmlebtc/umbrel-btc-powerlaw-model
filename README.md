@@ -264,7 +264,8 @@ the only file with fixed model numbers, and Live mode never reads it).
 
 **Record low.** `dMin` = the smallest residual `r = log(P / A(h))` over every close in the fitted sample,
 i.e. the deepest daily close on record relative to the anchor. The line is `A(h) * 10^dMin`. The app keeps
-the date and USD close that set it. It moves whenever a new record is set.
+the date and USD close that set it. It is recomputed at every refit: a close that falls further below the anchor than any before pulls the line down to it, and the line also shifts slightly whenever the anchor itself is refitted. Because the anchor moves, even which day holds
+the record can change at a refit.
 
 **Stress (walk-forward breach test).** Exact definition:
 
@@ -294,8 +295,8 @@ $53,384; the record low is $42,871 (set by the 2026-12-05 close of $42,835); the
 (margin -0.1559 in log10, about 30%, set by the 2015-08-24 close against the line fitted through
 2015-04-13). These numbers move at every refit.
 
-**Where they appear.** On the chart as two dashed, muted lines with their own legend toggles (Record low,
-Stress); as the last two rows of the percentile table; as the last two columns of the year-end table and of
+**Where they appear.** On the chart as two muted lines - Record low dashed, Stress dotted - with their own
+legend toggles; as the last two rows of the percentile table; as the last two columns of the year-end table and of
 its CSV export (`Record low`, `Stress`, or `... value` in My holdings mode), so every existing column keeps
 its position; and as two readouts under the floor. Over the API they are additive:
 `/api/model.refraction.recordLow` (`offset`, `date`, `usd`) and `.stress` (`offset`, `margin`,

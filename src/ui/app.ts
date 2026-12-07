@@ -537,6 +537,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // The nine readout tiles for the active model (v0.2.0); the power-law branch is
   // the v0.1.8 code unchanged.
   function renderReadouts(s) {
+    // (v0.4.0) the Record low / Stress row belongs to Refraction + Live refit only:
+    // every other layout hides it here, before any path can return early
+    if (!rfLiveActive()) hideRfExtraReadouts();
     if (rfActive()) { renderReadoutsRf(s); return; }
     if (pubActive()) { renderReadoutsPub(s); return; }
     // (v0.3.0) Published asked for but the model (and so the published block) not
@@ -1293,7 +1296,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // ---- readouts: same nine tiles, Refraction values (spec 6.4) -------------
   function renderReadoutsRf(s) {
     var r = rfNow();
-    if (!r) return;
+    if (!r) { hideRfExtraReadouts(); return; }
     var rfFit = curRf(), pub = pubActive();
     setText("ro_fairValue", fmtUSD(r.fairValueNow));
     var dev = $("ro_deviation");
@@ -1312,6 +1315,14 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     renderRfExtraReadouts(r, rfFit);
   }
   function numOrNull(v) { return isNum(v) ? v : null; }
+  function rfLiveActive() {
+    try { return rfActive() && !pubActive(); } catch (e) { return false; }
+  }
+  function hideRfExtraReadouts() {
+    show("rfExtraReadouts", false);
+    show("ro_rlow_tile", false);
+    show("ro_rstress_tile", false);
+  }
   // (v0.4.0) Record low and Stress now, beside the floor: shown only for a live fit
   // that carries the line (never with published values, never for an old model.json).
   // The value is the server's (same height rule as floorNow), else evaluated here.
@@ -1610,7 +1621,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       var X = RF.EXTRA_LINES[j], xv = [];
       if (!RF.hasExtra(fit, X.key)) continue;
       for (i = 0; i < cols.length; i++) xv.push(RF.extraPriceAt(fit, X.key, cols[i].h));
-      rows.push({ p: null, key: X.key, extra: true, name: X.name, color: X.color, vals: xv });
+      rows.push({ p: null, key: X.key, extra: true, name: X.name, color: X.color, pattern: X.pattern, vals: xv });
     }
     return { cols: cols, rows: rows };
   }
@@ -1659,8 +1670,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     for (var j = 0; j < data.rows.length; j++) {
       var r = data.rows[j];
       if (r.extra) {
-        // (v0.4.0) not a percentile: its name only, a dashed swatch, a rule above the first
-        html += '<tr class="pt-extra' + (j > 0 && !data.rows[j - 1].extra ? " pt-extra-first" : "") + '"><td class="pt-line"><span class="pt-line-in"><span class="pt-sw pt-sw-dash" style="color:' + r.color + '"></span>' +
+        // (v0.4.0) not a percentile: its name only, a dashed/dotted swatch as drawn, a rule above the first
+        html += '<tr class="pt-extra' + (j > 0 && !data.rows[j - 1].extra ? " pt-extra-first" : "") + '"><td class="pt-line"><span class="pt-line-in"><span class="pt-sw pt-sw-' + (r.pattern === "dot" ? "dot" : "dash") + '" style="color:' + r.color + '"></span>' +
           esc(r.name) + "</span></td>";
         for (var qx = 0; qx < r.vals.length; qx++) html += "<td>" + usdBoth(r.vals[qx]) + "</td>";
         html += "</tr>";
@@ -1948,6 +1959,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (plPub !== appliedPlPub) { appliedPlPub = plPub; markPubControls(plPub); }
     markToggles();
     markRfExtraLegend();
+    if (!(on && !pub)) hideRfExtraReadouts();
     if (window.PLChart && window.PLChart.setNow) window.PLChart.setNow(on ? rfNowRef() : null);
     if (window.PLChart && window.PLChart.setMode) window.PLChart.setMode(on ? "refraction" : "powerLaw");
     renderRfNotes();
@@ -2542,11 +2554,11 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   ];
   // (v0.4.0) the Record low / Stress readouts (Refraction, Live refit only)
   HELP.rfRecordLow = [
-    "The record-low line at today's block height. It runs parallel to the anchor at the distance of the deepest daily close on record relative to the anchor - the close named in the sub-line - so it moves whenever a new record is set.",
+    "The record-low line (dashed) at today's block height. It runs parallel to the anchor at the distance of the deepest daily close on record relative to the anchor - the close named in the sub-line. It is recomputed at every refit: a close that falls further below the anchor than any before pulls the line down to it, and the line also shifts slightly whenever the anchor itself is refitted.",
     "It is not a percentile and not a forecast: it is a record of what has happened, recomputed at every refit, and daily closes can go lower."
   ];
   HELP.rfStress = [
-    "The stress line at today's block height: the 0.1% line lowered by the largest amount by which any past close fell under a 0.1% line fitted only on the data before it. The app re-fits that earlier line every 30 days, starting after four years of history, and checks the closes of the following year against it; the sub-line gives the size of the worst miss and the date of the close that made it.",
+    "The stress line (dotted) at today's block height: the 0.1% line lowered by the largest amount by which any past close fell under a 0.1% line fitted only on the data before it. The app re-fits that earlier line every 30 days, starting after four years of history, and checks the closes of the following year against it; the sub-line gives the size of the worst miss and the date of the close that made it.",
     "Like the record low it is a record of what has happened, not a guarantee: it is recomputed at every refit, and daily closes can go lower."
   ];
   var HELP_RF = {
