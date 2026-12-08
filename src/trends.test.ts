@@ -393,3 +393,45 @@ test('fitTrends rejects a too-thin sample and cleans bad rows', () => {
   const f = fitTrends(s);
   assert.equal(f.anchor.count, 50);
 });
+
+test('statistics on a tiny hand-checked anchor: y = 1 * x^1 on the calendar clock', () => {
+  // first close 2010-01-01 (d = 363, x = 364) at $1, last close 2011-01-01 (d = 728, x = 729) at $4,
+  // the close a year earlier is the first one (exactly 365 days before)
+  const anchor = trendAnchorOf([
+    { date: '2010-01-01', h: 52000, usd: 1 },
+    { date: '2011-01-01', h: 100000, usd: 4 },
+  ]);
+  assert.deepEqual(anchor.yearBefore, { date: '2010-01-01', h: 52000, usd: 1 });
+  assert.deepEqual(anchor.yearAgo, { date: '2010-01-01', h: 52000 });
+  const one = { A: 1, B: 1 };
+  const nulls = { intercept: 1, slope: 1, r2: 1, rmse: 0.5, bias: 0 };
+  const t = buildTrendTables({ priceCalendar: one, priceBlocktime: one, marketCapCalendar: one, marketCapBlocktime: one }, anchor,
+    { priceCalendar: nulls, priceBlocktime: { ...nulls, rmse: 0.4 }, marketCapCalendar: nulls, marketCapBlocktime: nulls },
+    { price: { statistic: 2, pValue: 0.0455 }, marketCap: null });
+  const row = (k: string) => t.statistics.find((r) => r.key === k)!;
+  const pd = row('priceData');
+  assert.equal(pd.multiple, 4 / 729, 'last close / calendar trend (x = 729)');
+  assert.ok(Math.abs((pd.cagr as number) - (Math.pow(4, 365.25 / 365) - 1)) < 1e-15);
+  assert.equal(pd.ttm, 3, '4 / 1 - 1');
+  const pc = row('priceCalendar');
+  assert.equal(pc.firstValue, 364);
+  assert.equal(pc.lastValue, 729);
+  assert.equal(pc.ttm, 729 / 364 - 1);
+  assert.ok(Math.abs((pc.doublingYears as number) - Math.LN2 / Math.log(729 / 364)) < 1e-15);
+  assert.equal(pc.doublingTimeGrowth, 1, '2^(1/1) - 1');
+  // blocktime: x = 1 + h/144
+  assert.equal(row('priceBlocktime').lastValue, 1 + 100000 / 144);
+  // ranks by error: blocktime 0.4 < calendar 0.5
+  assert.equal(row('priceBlocktime').errorRank, 1);
+  assert.equal(row('priceCalendar').errorRank, 2);
+  assert.deepEqual(row('priceCalendar').dm, { statistic: 2, pValue: 0.0455, vs: 'blocktime' });
+  assert.equal(row('marketCapCalendar').dm, null);
+  // market cap data: close x coins(h); coins(100000) = 100001 x 50
+  assert.equal(row('marketCapData').lastValue, 4 * 100001 * 50);
+  // price x coins = price trend x coins(h)
+  assert.equal(row('priceCoinsCalendar').lastValue, 729 * 100001 * 50);
+  // projections: 2012-01-01 (h + 144 x 365), ..., 2050-12-31
+  assert.equal(t.projections.columns[0]?.date, '2012-01-01');
+  assert.equal(t.projections.columns[0]?.h, 100000 + 144 * 365);
+  assert.equal(t.projections.rows[0]?.values[0], 1 + dayIndex('2012-01-01'));
+});
