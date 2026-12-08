@@ -475,6 +475,7 @@ test("model: defaults to 'powerLaw'; an old settings.json without it loads as 'p
 
 test('model: BPL_MODEL seeds the first boot; a bad seed falls back to the default', () => {
   assert.equal(seedSettingsFromEnv({ BPL_MODEL: 'refraction' } as NodeJS.ProcessEnv).model, 'refraction');
+  assert.equal(seedSettingsFromEnv({ BPL_MODEL: 'trends' } as NodeJS.ProcessEnv).model, 'trends');
   assert.equal(seedSettingsFromEnv({ BPL_MODEL: 'nope' } as NodeJS.ProcessEnv).model, 'powerLaw');
   assert.equal(seedSettingsFromEnv({} as NodeJS.ProcessEnv).model, 'powerLaw');
 });
@@ -485,6 +486,9 @@ test('model: validateSettings reports and reverts a bad value; a good one passes
   assert.deepEqual(bad.resetFields, ['model']);
   assert.equal(bad.settings.model, 'powerLaw');
   assert.deepEqual(validateSettings(withDefaults({ model: 'refraction' })).errors, []);
+  // v0.5.0: the third mode
+  assert.deepEqual(validateSettings(withDefaults({ model: 'trends' })).errors, []);
+  assert.ok(bad.errors.some((e) => e.includes("'trends'")), 'the error lists the new value');
 });
 
 test('model: a hostile persisted value is reverted on load; PUT rejects it without applying', () => {
@@ -498,6 +502,8 @@ test('model: a hostile persisted value is reverted on load; PUT rejects it witho
     assert.equal(store.get().model, 'powerLaw');
     assert.equal(store.update({ model: 'refraction' }).ok, true);
     assert.equal(store.get().model, 'refraction');
+    assert.equal(store.update({ model: 'trends' }).ok, true);
+    assert.equal(store.get().model, 'trends');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

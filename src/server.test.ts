@@ -19,7 +19,8 @@ import { createApiServer, type AppContext } from './server.js';
 import { defaultSettings, SettingsStore } from './settings.js';
 import { createMockSources, SourceRegistry, type PriceSource } from './sources/types.js';
 import { SpotAggregator } from './spot.js';
-import { PUBLISHED_POWER_LAW, PUBLISHED_REFRACTION, publishedRefractionFit } from './published.js';
+import { PUBLISHED_POWER_LAW, PUBLISHED_REFRACTION, PUBLISHED_TRENDS, publishedRefractionFit } from './published.js';
+import { liveTrendTables, TREND_KEYS } from './trends.js';
 import { linePriceAt, percentileOf } from './refraction.js';
 import { t as tDaysOf, trendUsdAt } from './model.js';
 
@@ -917,15 +918,17 @@ test('/api/model.published: the static published sets; existing keys untouched',
         assert.ok(k in model, `existing /api/model key ${k} lost`);
       }
       const pub = model.published;
-      assert.deepEqual(Object.keys(pub).sort(), ['powerLaw', 'refraction']);
-      assert.deepEqual(Object.keys(pub.powerLaw).sort(), ['a', 'asOf', 'n', 'note', 'source']);
+      // v0.5.0 adds the trends set (additive)
+      assert.deepEqual(Object.keys(pub).sort(), ['powerLaw', 'refraction', 'trends']);
+      assert.deepEqual(Object.keys(pub.powerLaw).sort(), ['a', 'asOf', 'n', 'note', 'source', 'tOffset']);
       assert.deepEqual(pub.powerLaw, { ...PUBLISHED_POWER_LAW });
       assert.deepEqual(Object.keys(pub.refraction).sort(), [
         'alpha', 'asOf', 'b0', 'b1', 'c', 'dataEnd', 'dataStart', 'gridOffsets', 'gridPcts', 'note', 'points', 'source',
       ]);
       assert.deepEqual(pub.refraction, JSON.parse(JSON.stringify(PUBLISHED_REFRACTION)));
       assert.equal(pub.refraction.asOf, '2026-11-24');
-      assert.equal(pub.powerLaw.asOf, null);
+      assert.equal(pub.powerLaw.asOf, '2026-12-08');
+      assert.equal(pub.powerLaw.source, 'Porkopolis Economics');
       // the live numbers are not the published ones (nothing was overwritten)
       assert.notEqual(model.n, pub.powerLaw.n);
       assert.notEqual(model.refraction.b1, pub.refraction.b1);
@@ -944,12 +947,15 @@ test('/api/status.published: power law always; Refraction only once a height is 
       assert.deepEqual(Object.keys(before.published), ['powerLaw']);
       assert.deepEqual(Object.keys(before.published.powerLaw).sort(), ['deviationPct', 'fairValueNow']);
       const today = new Date().toISOString().slice(0, 10);
-      const fair = trendUsdAt(PUBLISHED_POWER_LAW.a, PUBLISHED_POWER_LAW.n, tDaysOf(today));
+      // (v0.5.0) the published set counts 2009-01-03 as day 1
+      const fair = trendUsdAt(PUBLISHED_POWER_LAW.a, PUBLISHED_POWER_LAW.n, tDaysOf(today) + PUBLISHED_POWER_LAW.tOffset);
       assert.equal(before.published.powerLaw.fairValueNow, fair);
       if (before.spot === null) assert.equal(before.published.powerLaw.deviationPct, null);
 
       await runRefit(ctx);
       const st = (await getJSON(baseUrl, '/api/status')).body.data;
+      // (v0.5.0) the published trends join once the live fit supplies its anchor
+      assert.deepEqual(Object.keys(st.published).sort(), ['powerLaw', 'refraction', 'trends']);
       const pr = st.published.refraction;
       assert.deepEqual(Object.keys(pr).sort(), ['anchorNow', 'deviationPct', 'fairValueNow', 'floorNow', 'heightIsLive', 'heightNow', 'percentile', 'topNow']);
       // the same height rule as the live block
@@ -1029,6 +1035,102 @@ test('v0.4.0: /api/model.refraction and /api/status.refraction carry the record-
         assert.equal('recordLowNow' in status.published.refraction, false);
         assert.equal('stressNow' in status.published.refraction, false);
       }
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// v0.5.0: power trends on /api/model and /api/status (additive).
+// ---------------------------------------------------------------------------
+
+test('v0.5.0: /api/model.trends and /api/status.trends appear after a refit; published trends anchored on them', async () => {
+  const { ctx, cleanup } = buildCtx();
+  try {
+    await withServer(ctx, async (baseUrl) => {
+      const before = (await getJSON(baseUrl, '/api/status')).body.data;
+      assert.equal('trends' in before, false);
+      await runRefit(ctx);
+      const rec = ctx.modelStore.current()!;
+      assert.ok(rec.trends, 'the refit stored a trends block');
+      assert.equal(rec.trends!.priceSeries, rec.refraction!.priceSeries, 'same sample as the Refraction fit');
+      assert.equal(rec.trends!.anchor.count, rec.refraction!.points);
+      assert.equal(rec.trends!.anchor.last.date, rec.refraction!.dataEnd);
+      const model = (await getJSON(baseUrl, '/api/model')).body.data;
+      const t = model.trends;
+      assert.deepEqual(Object.keys(t).sort(), ['anchor', 'conventions', 'dieboldMariano', 'fitMs', 'fits', 'priceSeries', 'tables']);
+      assert.deepEqual(Object.keys(t.fits).sort(), ['marketCapBlocktime', 'marketCapCalendar', 'priceBlocktime', 'priceCalendar']);
+      assert.deepEqual(Object.keys(t.fits.priceCalendar).sort(), ['A', 'B', 'bias', 'dataEnd', 'dataStart', 'lnA', 'n', 'r2', 'rmse']);
+      assert.deepEqual(Object.keys(t.dieboldMariano).sort(), ['marketCap', 'price']);
+      assert.deepEqual(t.tables, JSON.parse(JSON.stringify(liveTrendTables(rec.trends!))));
+      assert.equal(t.tables.statistics.length, 8);
+      assert.equal(t.tables.projections.rows.length, 6);
+      assert.equal(t.tables.projections.columns.length, 9);
+      // the published set is anchored on the live dates and heights, with his printed statistics
+      const pt = model.published.trends;
+      assert.equal(pt.source, 'Porkopolis Economics');
+      assert.equal(pt.tables.statistics[0].lastDate, t.anchor.last.date);
+      assert.equal(pt.tables.statistics[1].r2, PUBLISHED_TRENDS.printed.priceCalendar.r2);
+      assert.equal(pt.tables.statistics[1].bias, null);
+      // no NaN / Infinity anywhere in the payloads
+      const raw = await (await fetch(baseUrl + '/api/model')).text();
+      assert.ok(!/NaN|Infinity/.test(raw));
+
+      const st = (await getJSON(baseUrl, '/api/status')).body.data;
+      const today = new Date().toISOString().slice(0, 10);
+      assert.deepEqual(Object.keys(st.trends).sort(), ['data', 'date', 'heightNow', 'multiples', 'values']);
+      assert.equal(st.trends.date, today);
+      assert.deepEqual(Object.keys(st.trends.values).sort(), TREND_KEYS.slice().sort());
+      assert.equal(st.trends.data.date, t.anchor.last.date);
+      assert.equal(st.trends.data.close, t.anchor.last.usd);
+      assert.ok(st.trends.values.priceCalendar > 0 && st.trends.multiples.price > 0);
+      assert.equal(st.trends.heightNow, t.anchor.last.h + 144 * Math.round((Date.parse(today) - Date.parse(t.anchor.last.date)) / 86400000));
+      assert.deepEqual(Object.keys(st.published.trends).sort(), ['data', 'date', 'heightNow', 'multiples', 'values']);
+      assert.equal(st.published.trends.heightNow, st.trends.heightNow, 'same height rule');
+      assert.notEqual(st.published.trends.values.priceCalendar, st.trends.values.priceCalendar);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('v0.5.0: an old record (no trends) and a damaged trends block are served without one; nothing breaks', async () => {
+  const { ctx, cleanup } = buildCtx();
+  try {
+    await withServer(ctx, async (baseUrl) => {
+      await runRefit(ctx);
+      const cur = ctx.modelStore.current()!;
+      const { trends: _t, ...old } = cur;
+      ctx.modelStore.record({ ...old });
+      let model = (await getJSON(baseUrl, '/api/model')).body.data;
+      assert.equal('trends' in model, false);
+      assert.equal('tables' in model.published.trends, false, 'no live anchor, no published tables');
+      let st = (await getJSON(baseUrl, '/api/status')).body.data;
+      assert.equal('trends' in st, false);
+      assert.equal('trends' in st.published, false);
+      assert.ok(st.refraction, 'the Refraction block is unaffected');
+      // a damaged block (e.g. a hand-edited model.json) is treated as absent
+      ctx.modelStore.record({ ...old, trends: { fits: { priceCalendar: { A: 'x' } } } as never });
+      model = (await getJSON(baseUrl, '/api/model')).body.data;
+      assert.equal('trends' in model, false);
+      st = (await getJSON(baseUrl, '/api/status')).body.data;
+      assert.equal('trends' in st, false);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('v0.5.0: PUT /api/settings {model: trends} is a quiet view change without a refit', async () => {
+  const { ctx, cleanup } = buildCtx();
+  try {
+    await withServer(ctx, async (baseUrl) => {
+      const ok = await putJSON(baseUrl, '/api/settings', { model: 'trends' });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.body.data.model, 'trends');
+      assert.equal(ctx.jobRunner.last(), null);
+      assert.equal(ctx.events.list().filter((e) => e.msg === 'settings updated via API').length, 0);
     });
   } finally {
     cleanup();

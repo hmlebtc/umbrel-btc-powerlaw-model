@@ -276,7 +276,8 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   }
 
   // trend + band prices at a given timestamp
-  function trendLogAt(ms) { return model.a + model.n * log10(daysCont(ms)); }
+  // (v0.5.0) model.tOff: a published set's clock offset (1 = 2009-01-03 is day 1); 0 for a live fit
+  function trendLogAt(ms) { return model.a + model.n * log10(daysCont(ms) + model.tOff); }
   function trendAt(ms) { return Math.pow(10, trendLogAt(ms)); }
   function bandAt(ms, off) { return Math.pow(10, trendLogAt(ms) + off); }
 
@@ -1484,7 +1485,7 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     // Carry all thirteen offsets; the newer keys may be undefined on old fits and
     // every drawing path guards on linePresent() before touching them.
     model = {
-      a: m.a, n: m.n,
+      a: m.a, n: m.n, tOff: (typeof m.tOffset === "number" && isFinite(m.tOffset)) ? m.tOffset : 0,
       off: {
         p0001: off.p0001, p005: off.p005, p025: off.p025, p10: off.p10, p165: off.p165,
         p25: off.p25, p50: off.p50, p75: off.p75, p835: off.p835,

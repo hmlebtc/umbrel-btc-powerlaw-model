@@ -401,6 +401,37 @@ test('JobRunner (MOCK): the record carries a refraction fit on the Coin Metrics 
   assert.equal(runner.last()!.stepCount, 5);
 });
 
+test('JobRunner (MOCK, v0.5.0): the record carries power trends fitted on the Refraction sample', async () => {
+  const { runner, modelStore, events } = buildWithHeights();
+  await runToCompletion(runner);
+  assert.equal(runner.last()!.state, 'done', runner.last()!.error ?? '');
+  const rec = modelStore.current()!;
+  const t = rec.trends!;
+  assert.ok(t, 'trends block missing');
+  assert.equal(t.priceSeries, rec.refraction!.priceSeries);
+  assert.equal(t.anchor.count, rec.refraction!.points, 'the same closes as the Refraction fit');
+  assert.equal(t.anchor.first.date, rec.refraction!.dataStart);
+  assert.equal(t.anchor.last.date, rec.refraction!.dataEnd);
+  assert.ok(t.fits.priceCalendar.B > 5 && t.fits.priceCalendar.B < 6.5, 'B ' + t.fits.priceCalendar.B);
+  assert.ok(t.fits.priceBlocktime.r2 > 0.9);
+  assert.equal(typeof t.dieboldMariano.price.statistic, 'number');
+  assert.ok(t.fitMs >= 0);
+  assert.ok(!/NaN|Infinity/.test(JSON.stringify(t)));
+  assert.ok(events.list().some((e) => /trends B=\d\.\d{4} calendar, \d\.\d{4} blocktime/.test(e.msg)));
+  // the power-law and Refraction parts are the usual ones
+  assert.ok(rec.points >= 5800 && rec.refraction!.points > 5000);
+});
+
+test('JobRunner (v0.5.0): no sample -> no trends block and no trends event; the refit still succeeds', async () => {
+  const { runner, modelStore, heightStore, events } = buildWithHeights();
+  heightStore.completedCloses = () => [];
+  heightStore.series = () => [];
+  await runToCompletion(runner);
+  assert.equal(runner.last()!.state, 'done', runner.last()!.error ?? '');
+  assert.equal(modelStore.current()!.trends, undefined);
+  assert.equal(events.list().filter((e) => /trends/.test(e.msg)).length, 0);
+});
+
 test('JobRunner: without Coin Metrics closes the refraction fit falls back to the canonical series', async () => {
   const { runner, modelStore, heightStore } = buildWithHeights();
   heightStore.completedCloses = () => [];
@@ -433,6 +464,10 @@ test('JobRunner: an engine failure is logged and the power-law record is still w
   assert.ok(rec.points >= 5800 && Number.isFinite(rec.n));
   assert.equal(events.list().filter((e) => /refraction fit failed/.test(e.msg)).length, 1);
   assert.ok(events.list().some((e) => /complete/.test(e.msg) && !/refraction b1/.test(e.msg)));
+  // (v0.5.0) the trends fit fails on the same degenerate sample: caught, logged once, omitted
+  assert.equal(rec.trends, undefined);
+  assert.equal(events.list().filter((e) => /^trends fit failed \(trends omitted\): /.test(e.msg)).length, 1);
+  assert.ok(events.list().some((e) => /complete/.test(e.msg) && !/trends B=/.test(e.msg)));
 });
 
 test('JobRunner: without a height store the record has no refraction block and no refraction event (v0.1.8)', async () => {

@@ -6,8 +6,9 @@
  * every A/n/sigma value is computed at fit time.
  */
 
-import type { PublishedPowerLaw, PublishedRefraction } from './published.js';
+import type { PublishedPowerLaw, PublishedRefraction, PublishedTrends } from './published.js';
 import type { RefractionFit, RefractionRecordLow, RefractionStress } from './refraction.js';
+import type { TrendKey, TrendTables, TrendsFit } from './trends.js';
 
 // ---------------------------------------------------------------------------
 // Core observations & price store (spec section 3)
@@ -314,6 +315,24 @@ export interface FitRecord {
    * must guard on presence.
    */
   refraction?: RefractionRecord;
+  /**
+   * Power trends fitted in the same job on the Refraction sample (v0.5.0). Absent on
+   * records written before it, when there was no sample, or when the fit failed.
+   */
+  trends?: TrendsRecord;
+}
+
+/** The power trends fit plus its provenance (v0.5.0). */
+export interface TrendsRecord extends TrendsFit {
+  /** The close series the sample came from (the Refraction sample's). */
+  priceSeries: PriceSeriesKind;
+  /** Wall-clock milliseconds `fitTrends` took. */
+  fitMs: number;
+}
+
+/** `/api/model.trends` (v0.5.0): the record plus its statistics and projections tables. */
+export interface ApiTrends extends TrendsRecord {
+  tables: TrendTables;
 }
 
 /** Which daily-close series a Refraction fit was made on (spec 2.4 price-series rule). */
@@ -379,8 +398,8 @@ export interface Job {
 
 export type SourceMode = 'auto' | 'manual';
 
-/** Which model the dashboard's chart/readouts show (both are always fitted). */
-export type ModelKind = 'powerLaw' | 'refraction';
+/** Which model the dashboard's chart/readouts show (all are always fitted; `trends` since v0.5.0). */
+export type ModelKind = 'powerLaw' | 'refraction' | 'trends';
 
 /**
  * Where the displayed numbers come from (v0.3.0): the app's own live refit, or the
@@ -548,8 +567,26 @@ export interface ApiStatus {
   sources: SourceStatus[];
   /** Refraction model now (v0.2.0); absent when there is no refraction fit. */
   refraction?: StatusRefraction;
+  /** The six power trends now (v0.5.0); absent when the fit has no trends. */
+  trends?: StatusTrends;
   /** The models' PUBLISHED constants evaluated now (v0.3.0, additive). */
   published?: StatusPublished;
+}
+
+/**
+ * `/api/status.trends` (v0.5.0): the six trends on today's UTC date (heights projected
+ * from the fit's last observation at 144 blocks a day) and the last observation's data.
+ */
+export interface StatusTrends {
+  /** Today's UTC date: the date `values` are evaluated on. */
+  date: string;
+  /** Height used for today: last observed height + 144 per day since. */
+  heightNow: number;
+  values: Record<TrendKey, number | null>;
+  /** The fit's last observation. */
+  data: { date: string; height: number; close: number; coins: number; marketCap: number };
+  /** Data / the calendar trend of the same quantity, on the last observation date. */
+  multiples: { price: number | null; marketCap: number | null };
 }
 
 /**
@@ -570,6 +607,8 @@ export interface StatusPublished {
     /** From the published set's nine-point grid: an approximation. */
     percentile: number | null;
   };
+  /** The published trends now (v0.5.0); absent when the live fit has no trends (its heights and dates anchor them). */
+  trends?: StatusTrends;
 }
 
 export interface ApiModel {
@@ -589,8 +628,14 @@ export interface ApiModel {
   milestones: Milestones;
   /** The current record's Refraction fit + `priceSeries` (v0.2.0); absent when it has none. */
   refraction?: RefractionRecord;
-  /** The models' published constants (v0.3.0, static; src/published.ts). */
-  published?: { powerLaw: PublishedPowerLaw; refraction: PublishedRefraction };
+  /** The current record's power trends with their two tables (v0.5.0); absent when it has none. */
+  trends?: ApiTrends;
+  /**
+   * The models' published constants (v0.3.0, static; src/published.ts). `trends` since
+   * v0.5.0, with its two tables evaluated on the live fit's dates and heights when the
+   * current record has trends.
+   */
+  published?: { powerLaw: PublishedPowerLaw; refraction: PublishedRefraction; trends?: PublishedTrends & { tables?: TrendTables } };
   history: Array<{
     fittedAt: string;
     a: number;

@@ -718,7 +718,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // model/prices refresh and when projectionEndYear changes.
   var YEAR_GENESIS = Date.UTC(2009, 0, 3);
   function tDays(ms) { var d = Math.floor((ms - YEAR_GENESIS) / DAY); return d < 1 ? 1 : d; }
-  function trendLogAtYear(m, ms) { return m.a + m.n * (Math.log(tDays(ms)) / Math.LN10); }
+  // (v0.5.0) a published set may count 2009-01-03 as day 1: m.tOffset is added to t
+  // (absent = 0, so a live fit evaluates exactly as before)
+  function trendLogAtYear(m, ms) { return m.a + m.n * (Math.log(tDays(ms) + (m.tOffset || 0)) / Math.LN10); }
   function modelUsdAt(m, ms, off) {
     var lg = trendLogAtYear(m, ms) + (off || 0);
     return Math.pow(10, lg);
@@ -1070,15 +1072,16 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     var rf = RF.readFit(rr);
     if (!rf) return;
     rf.source = String(rr.source || ""); rf.asOf = isoOrNull(rr.asOf); rf.note = String(rr.note || "");
-    pubPl = { a: pl.a, n: pl.n, source: String(pl.source || ""), asOf: isoOrNull(pl.asOf), note: String(pl.note || "") };
+    var plOff = isNum(pl.tOffset) ? pl.tOffset : 0;
+    pubPl = { a: pl.a, n: pl.n, tOffset: plOff, source: String(pl.source || ""), asOf: isoOrNull(pl.asOf), note: String(pl.note || "") };
     rfPub = rf;
     // The power-law payload for Published mode: the published trend and NO bands (none
     // are published), with the live record's non-fit fields (sample start, projection)
     // so the chart's domain is unchanged. The Refraction block rides along for the chart.
     pubModel = {
-      fittedAt: m.fittedAt, epochDate: m.epochDate, a: pl.a, n: pl.n, bandMode: "published", bandOffsets: {},
+      fittedAt: m.fittedAt, epochDate: m.epochDate, a: pl.a, n: pl.n, tOffset: plOff, bandMode: "published", bandOffsets: {},
       sample: m.sample, projection: m.projection, refraction: rr, published: true,
-      milestones: pubMilestones(pl.a, pl.n)
+      milestones: pubMilestones(pl.a, pl.n, plOff)
     };
   }
   // A set's date is used (in text and in a file name) only when it is a real
@@ -1135,14 +1138,16 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     return { fair: fair, dev: spot && fair > 0 ? (spot - fair) / fair * 100 : null };
   }
   // Milestones of the published trend in the shape the server sends for the live fit
-  // (model.ts milestones(): crossing day = round(t), Jan 1 values at whole-day t).
-  function pubMilestones(a, n) {
+  // (model.ts milestones(): crossing day = round(t), Jan 1 values at whole-day t); off
+  // is the set's clock offset (t + off is what the formula raises to the power).
+  function pubMilestones(a, n, off) {
     var cross = [], targets = [100000, 1000000, 10000000], years = [2030, 2035, 2040, 2045], jan = [], i;
+    off = off || 0;
     for (i = 0; i < targets.length; i++) {
-      var tc = n > 0 ? Math.pow(10, (Math.log(targets[i]) / Math.LN10 - a) / n) : NaN;
+      var tc = n > 0 ? Math.pow(10, (Math.log(targets[i]) / Math.LN10 - a) / n) - off : NaN;
       cross.push({ usd: targets[i], date: isNum(tc) && tc >= 1 ? isoDay(YEAR_GENESIS + Math.round(tc) * DAY) : null });
     }
-    for (i = 0; i < years.length; i++) jan.push({ year: years[i], usd: modelUsdAt({ a: a, n: n }, Date.UTC(years[i], 0, 1), 0) });
+    for (i = 0; i < years.length; i++) jan.push({ year: years[i], usd: modelUsdAt({ a: a, n: n, tOffset: off }, Date.UTC(years[i], 0, 1), 0) });
     return { crossings: cross, janFirstValues: jan };
   }
   // Text the published power-law view writes into tiles whose live text is static
@@ -2591,9 +2596,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // differently there. The sentences that name the published numbers are built from
   // the block the server sent (valuesHelp), so the page keeps no copy of them.
   HELP.valuesSwitch = [
-    "Chooses where the numbers on this page come from. Live refit: the app fits each model to its own price and block-height data at every update, so the lines move a little as new days arrive. Published: fixed numbers from outside the app - the power law's trend formula as it is commonly quoted, and the Refraction coefficients from its author's tables. They are frozen: they do not move when the app refits.",
+    "Chooses where the numbers on this page come from. Live refit: the app fits each model to its own price and block-height data at every update, so the lines move a little as new days arrive. Published: fixed numbers from outside the app - the power law's calendar trend and the power trends from Porkopolis Economics' power trend page, and the Refraction coefficients from its author's tables. They are frozen: they do not move when the app refits.",
     "Why the two differ, Refraction: the published set is a snapshot of the author's fit for one day's close, while the live refit is redone at every update on the app's own data, so the two drift apart as new days arrive.",
-    "Why the two differ, power law: the published trend is a fixed formula, while the live trend is an ordinary fit to the app's own price history - different data and a different method, so their numbers differ.",
+    "Why the two differ, power law: the published trend is a fixed snapshot of its author's fit, while the live trend is an ordinary fit to the app's own price history - different data, a different clock and a different date, so their numbers differ.",
     "Neither is a forecast, and neither is financial advice. The choice is saved in the app's settings, like the model switch, so it follows you to every device. Switching never refits anything."
   ];
   HELP.fitSource = "Which numbers the page shows: the app's own Live refit (fitted at every update), or Published values from outside the app, which never change. The same switch sits above the chart; changing it never starts a refit.";
@@ -2602,8 +2607,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   function valuesHelp() {
     var out = HELP.valuesSwitch.slice(0, 1);
     if (pubReady()) {
-      out.push("Power law: the trend formula commonly attributed to " + pubPl.source + ", price = " + Math.pow(10, pubPl.a).toExponential(4) + " x (days since 3 Jan 2009)^" + pubPl.n +
-        ", as quoted in secondary sources. No percentile bands come with it, so in this mode only the trend line is drawn.");
+      out.push("Power law: " + pubPl.source + "'s calendar price trend" + (pubPl.asOf ? " as of " + fmtAsOf(pubPl.asOf) : "") + ", price = " + Math.pow(10, pubPl.a).toExponential(5) +
+        " x (" + (pubPl.tOffset ? pubPl.tOffset + " + " : "") + "days since 3 Jan 2009)^" + pubPl.n +
+        ". No percentile bands come with it, so in this mode only the trend line is drawn.");
       if (pubPl.note) out.push("Source note: " + pubPl.note);
       out.push("Refraction: " + rfPub.source + "'s anchor and decay coefficients as published with his tables" + (rfPub.asOf ? " for the daily close of " + fmtAsOf(rfPub.asOf) : "") +
         " (b1 = " + rfPub.b1 + ", c = " + rfPub.c + "). The nine lines are implied by those tables: he does not state where each one sits, so their positions are inferred by the app. Percentiles read between the nine lines are estimates, marked with ≈.");
@@ -2612,11 +2618,11 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     return out.concat(HELP.valuesSwitch.slice(1));
   }
   var HELP_PUB_PL = {
-    fairValue: "The published power-law trend at today's date: the fixed formula as it is commonly quoted, A x t^n with t = days since genesis, evaluated for today. It does not move when the app refits.",
+    fairValue: "The published power-law trend at today's date: its author's fixed calendar trend, A x (1 + t)^n with t = days since genesis, evaluated for today. It does not move when the app refits.",
     deviation: "How far the live price sits from the published trend today: (spot - trend) / trend. Negative means price is below the published trend; positive means above.",
     quantile: "Not available with published values: the published formula is a trend only, with no percentile bands, so there is nothing to rank today's price against. Switch Values to Live refit for the app's own bands.",
-    exponentN: "The published exponent n - how steeply the trend climbs with time in the fixed formula as it is commonly quoted. It never changes here; the app's own estimate is shown under Live refit.",
-    coeffA: "The published scale constant A of the fixed formula as it is commonly quoted, shown as 10^a. Fixed: it does not move when the app refits.",
+    exponentN: "The published exponent n - how steeply the trend climbs with time in its author's fixed formula. It never changes here; the app's own estimate is shown under Live refit.",
+    coeffA: "The published scale constant A of its author's fixed formula, shown as 10^a. Fixed: it does not move when the app refits.",
     r2: "R² measures how well a fit matches the price history. It belongs to the app's live refit, not to the published formula, so it is not shown here.",
     sigma: "The typical spread of prices around the trend comes from the live refit's leftovers; the published formula does not come with one, so it is not shown here.",
     yearEndTable: [
