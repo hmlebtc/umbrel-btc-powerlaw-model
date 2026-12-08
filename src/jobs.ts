@@ -21,6 +21,7 @@ import { addDays, dayEndMs, planBlockCountFetch, reconcileHeights, utcDateOf, ty
 import { fit } from './model.js';
 import { REFRACTION_MIN_POINTS, fitRefraction, walkForwardStressAsync, type RefractionStress } from './refraction.js';
 import { buildRefractionSample, sampleChecksum, staleDaysOf } from './refractionView.js';
+import { fitTrends } from './trends.js';
 import { PriceStore, resolveRecentDay, type RecentCandidate } from './priceStore.js';
 import { isSourceEnabled, type SourceRegistry } from './sources/types.js';
 import type { SpotAggregator } from './spot.js';
@@ -32,6 +33,7 @@ import type {
   ModelStoreFile,
   RefractionRecord,
   Settings,
+  TrendsRecord,
 } from './types.js';
 
 // ---------------------------------------------------------------------------
@@ -227,7 +229,9 @@ export const HEIGHT_FETCH_CAP_MS = 30_000;
  * Which job (if any) to start at boot (R5). No prices or no model -> `initial-sync`.
  * A model that predates Refraction (no `refraction` block) with an empty height store
  * -> one ordinary `refit` right away, so the upgrade does not wait up to
- * refitIntervalHours for the first Refraction fit. Otherwise nothing.
+ * refitIntervalHours for the first Refraction fit. (v0.5.0) Likewise a model without a
+ * `trends` block while block heights are stored -> one `refit`, so the Trends mode appears
+ * shortly after an update instead of at the next scheduled refit. Otherwise nothing.
  */
 export function startupJobKind(
   priceCount: number,
@@ -236,6 +240,7 @@ export function startupJobKind(
 ): JobKind | null {
   if (priceCount === 0 || current === null) return 'initial-sync';
   if (!current.refraction && heightCount === 0) return 'refit';
+  if (!current.trends && heightCount > 0) return 'refit';
   return null;
 }
 
@@ -477,6 +482,29 @@ export class JobRunner {
     }
   }
 
+  /**
+   * Fit the six power trends (v0.5.0) on the SAME sample the Refraction fit uses
+   * (buildRefractionSample: Coin Metrics closes when usable, else the app's series
+   * joined with the stored heights). Never throws and never fails the refit: no sample
+   * => null silently (the Refraction step already logged why); a failure => null plus
+   * one activity event, and the record simply has no trends block.
+   */
+  private async fitTrendsModel(): Promise<TrendsRecord | null> {
+    const store = this.deps.heightStore;
+    if (!store) return null;
+    try {
+      const built = buildRefractionSample(store, () => this.deps.priceStore.series());
+      if (!built) return null;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const started = Date.now();
+      const f = fitTrends(built.sample);
+      return { ...f, priceSeries: built.priceSeries, fitMs: Date.now() - started };
+    } catch (e) {
+      this.deps.events.add('refit', `trends fit failed (trends omitted): ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  }
+
   /** Resolve with the height fetch, or null (plus one event) if it exceeds the cap. */
   private async withHeightCap(p: Promise<HeightFetch>): Promise<HeightFetch | null> {
     const capMs = this.deps.heightFetchCapMs ?? HEIGHT_FETCH_CAP_MS;
@@ -639,6 +667,9 @@ export class JobRunner {
       // Refraction rides the same step; the power-law record above is already final,
       // so nothing that happens here can change it (spec 5.2).
       const refraction = await this.fitRefractionModel();
+      // (v0.5.0) the power trends ride the same step on the same sample; a failure here
+      // leaves both records above untouched.
+      const trends = await this.fitTrendsModel();
       done(3);
 
       // --- persist ----------------------------------------------------------
@@ -664,6 +695,7 @@ export class JobRunner {
         includesProvisionalSpot: modelFit.includesProvisionalSpot,
         durationMs,
         ...(refraction ? { refraction } : {}),
+        ...(trends ? { trends } : {}),
       };
       this.deps.modelStore.record(rec);
       this.deps.jobStats.recordDuration(job.kind, durationMs / 1000);
@@ -678,7 +710,10 @@ export class JobRunner {
       const rnote = rec.refraction
         ? `; refraction b1=${rec.refraction.b1.toFixed(4)}, c=${rec.refraction.c.toFixed(4)} (${rec.refraction.priceSeries}, ${rec.refraction.fitMs} ms)`
         : '';
-      this.deps.events.add('refit', `${job.kind} complete: ${job.summary}${rnote}`);
+      const tnote = rec.trends
+        ? `; trends B=${rec.trends.fits.priceCalendar.B.toFixed(4)} calendar, ${rec.trends.fits.priceBlocktime.B.toFixed(4)} blocktime (${rec.trends.fitMs} ms)`
+        : '';
+      this.deps.events.add('refit', `${job.kind} complete: ${job.summary}${rnote}${tnote}`);
     } catch (e) {
       job.state = 'error';
       job.error = e instanceof Error ? e.message : String(e);

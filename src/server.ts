@@ -24,8 +24,9 @@ import {
 } from './model.js';
 import type { PriceStore } from './priceStore.js';
 import { publishedModelBlock } from './published.js';
-import { buildPublishedStatus } from './publishedView.js';
+import { buildPublishedStatus, publishedTrendsBlock } from './publishedView.js';
 import { buildRefractionStatus } from './refractionView.js';
+import { apiTrendsBlock, liveTrendsStatus, validTrendsRecord } from './trendsView.js';
 import type { Scheduler } from './scheduler.js';
 import type { SettingsStore } from './settings.js';
 import type { SourceRegistry } from './sources/types.js';
@@ -39,6 +40,7 @@ import type {
   StatusModel,
   StatusPublished,
   StatusRefraction,
+  StatusTrends,
 } from './types.js';
 
 const BODY_LIMIT = 64 * 1024;
@@ -201,11 +203,29 @@ function buildStatus(ctx: AppContext): ApiStatus {
     }
   }
 
+  // Power trends now (v0.5.0): additive, omitted when the record has none (or a damaged
+  // one), and never allowed to break the existing payload.
+  const trendsRec = validTrendsRecord(model?.trends);
+  let trends: StatusTrends | null = null;
+  if (trendsRec) {
+    try {
+      trends = liveTrendsStatus(trendsRec, todayUtc());
+    } catch {
+      trends = null;
+    }
+  }
+
   // Published constants evaluated now (v0.3.0): additive, and never allowed to break
-  // the existing payload.
+  // the existing payload. The published trends ride on the live fit's anchor (v0.5.0).
   let published: StatusPublished | null = null;
   try {
-    published = buildPublishedStatus(ctx.heightStore, spot && spot.usd > 0 ? spot.usd : null, todayUtc(), Date.now());
+    published = buildPublishedStatus(
+      ctx.heightStore,
+      spot && spot.usd > 0 ? spot.usd : null,
+      todayUtc(),
+      Date.now(),
+      trendsRec ? trendsRec.anchor : null,
+    );
   } catch {
     published = null;
   }
@@ -225,6 +245,7 @@ function buildStatus(ctx: AppContext): ApiStatus {
     lastDailyAppendAt: ctx.scheduler ? ctx.scheduler.lastDailyAppendAt() : null,
     sources: ctx.registry.statusRows(settings),
     ...(refraction ? { refraction } : {}),
+    ...(trends ? { trends } : {}),
     ...(published ? { published } : {}),
   };
 }
@@ -237,6 +258,21 @@ function buildModel(ctx: AppContext): ApiModel | null {
   const spot = ctx.spot.snapshot();
   // With no live spot, use the trend itself so aboveFloor is trivially satisfied.
   const spotUsd = spot && spot.usd > 0 ? spot.usd : trendUsdAt(model.a, model.n, tToday);
+  // Power trends (v0.5.0): the live record with its tables, and the published set's
+  // tables anchored on the same dates and heights. Neither may break the payload.
+  const trendsRec = validTrendsRecord(model.trends);
+  let trends: ApiModel['trends'] | null = null;
+  try {
+    trends = trendsRec ? apiTrendsBlock(trendsRec) : null;
+  } catch {
+    trends = null;
+  }
+  let pubTrends: ReturnType<typeof publishedTrendsBlock>;
+  try {
+    pubTrends = publishedTrendsBlock(trendsRec ? trendsRec.anchor : null);
+  } catch {
+    pubTrends = publishedTrendsBlock(null);
+  }
   return {
     fittedAt: model.fittedAt,
     epochDate: '2009-01-03',
@@ -259,7 +295,8 @@ function buildModel(ctx: AppContext): ApiModel | null {
     falsifiability: falsifiability(model, tToday, spotUsd),
     milestones: milestones(model.a, model.n),
     ...(model.refraction ? { refraction: model.refraction } : {}),
-    published: publishedModelBlock(),
+    ...(trends ? { trends } : {}),
+    published: { ...publishedModelBlock(), trends: pubTrends },
     history: ctx.modelStore.history().map((h) => ({
       fittedAt: h.fittedAt,
       a: h.a,

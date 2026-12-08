@@ -269,7 +269,8 @@ const PRICE_ROWS: Array<[string, number, number]> = SAMPLE.map((o) => [o.date, o
 // those sets evaluated "now" on /api/status (same clock, height and spot as above).
 const PUB_BLOCK = publishedModelBlock();
 const PUB_FIT = publishedRefractionFit();
-const PUB_PL_FAIR = trendUsdAt(PUBLISHED_POWER_LAW.a, PUBLISHED_POWER_LAW.n, tDaysOf("2026-11-27"));
+// (v0.5.0) the published set counts 2009-01-03 as day 1: t + tOffset
+const PUB_PL_FAIR = trendUsdAt(PUBLISHED_POWER_LAW.a, PUBLISHED_POWER_LAW.n, tDaysOf("2026-11-27") + PUBLISHED_POWER_LAW.tOffset);
 const STATUS_PUB = {
   powerLaw: { fairValueNow: PUB_PL_FAIR, deviationPct: (SPOT - PUB_PL_FAIR) / PUB_PL_FAIR * 100 },
   refraction: {
@@ -814,7 +815,7 @@ test("U11: one ladder list — chips, chart colours and the engine ladder all co
 
 const valuesOf = (b: Boot): string => (b.app.values as () => string)();
 // the app evaluates log10 as Math.log / Math.LN10 (its v0.1.x trend helper), so mirror that exactly
-const pubPlUsd = (ms: number): number => Math.pow(10, PUBLISHED_POWER_LAW.a + PUBLISHED_POWER_LAW.n * (Math.log(Math.max(1, Math.floor((ms - Date.UTC(2009, 0, 3)) / 86400000))) / Math.LN10));
+const pubPlUsd = (ms: number): number => Math.pow(10, PUBLISHED_POWER_LAW.a + PUBLISHED_POWER_LAW.n * (Math.log(Math.max(1, Math.floor((ms - Date.UTC(2009, 0, 3)) / 86400000)) + PUBLISHED_POWER_LAW.tOffset) / Math.LN10));
 // every text the page shows in the nine tiles, the corner note and the cards
 const READOUT_IDS = ["ro_fairValue", "ro_deviation", "ro_quantile", "ro_n", "ro_n_sub", "ro_A", "ro_A_sub", "ro_r2", "ro_r2_sub", "ro_sigma", "ro_days", "ro_days_sub"];
 function pageSnapshot(b: Boot): Record<string, string> {
@@ -868,7 +869,7 @@ test("Published power law: only the published trend's numbers, every fit-only ti
   const b = await boot({ model: "powerLaw", fitSource: "published" });
   assert.equal(b.el("ro_fairValue").textContent, usd(PUB_PL_FAIR));
   assert.equal(b.el("ro_deviation").textContent, (STATUS_PUB.powerLaw.deviationPct >= 0 ? "+" : "") + STATUS_PUB.powerLaw.deviationPct.toFixed(1) + "%");
-  assert.equal(b.el("ro_n").textContent, "5.82");
+  assert.equal(b.el("ro_n").textContent, PUBLISHED_POWER_LAW.n.toFixed(2));
   assert.equal(b.el("ro_n_sub").textContent, "published — fixed");
   assert.equal(b.el("ro_A").textContent, "10^" + PUBLISHED_POWER_LAW.a.toFixed(3));
   for (const id of ["ro_quantile", "ro_r2", "ro_sigma"]) assert.equal(b.el(id).textContent, "—", id);
@@ -877,11 +878,12 @@ test("Published power law: only the published trend's numbers, every fit-only ti
   assert.equal(b.el("ro_quantile_sub").textContent, "no published bands");
   // no live-fitted number anywhere in the tiles (live: n 5.62, a -16.27, r2 0.96, sigma 0.3, fair $150000, quantile 9.7)
   const tiles = READOUT_IDS.map((id) => b.el(id).textContent).join(" | ");
-  for (const live of ["5.62", "-16.270", "0.9600", "0.3000", "$150000", "9.7%", "-58"]) assert.ok(!tiles.includes(live), "live value " + live + " leaked: " + tiles);
-  assert.equal(b.el("bandModeNote").textContent, "Power law · published trend (Giovanni Santostasi) — bands are not published");
+  // (v0.5.0: the published deviation is now -58.8%, so the live -58.0% is matched in full)
+  for (const live of ["5.62", "-16.270", "0.9600", "0.3000", "$150000", "9.7%", "-58.0%"]) assert.ok(!tiles.includes(live), "live value " + live + " leaked: " + tiles);
+  assert.equal(b.el("bandModeNote").textContent, "Power law · published trend (" + PUBLISHED_POWER_LAW.source + ") — bands are not published");
   // milestones from the published trend; the fit checks hidden with a note
   for (const y of [2030, 2035, 2040, 2045]) assert.equal(b.el("ms_" + y).textContent, usd(pubPlUsd(Date.UTC(y, 0, 1))), "Jan 1 " + y);
-  const tc = (usdLevel: number): string => new Date(Date.UTC(2009, 0, 3) + Math.round(Math.pow(10, (Math.log10(usdLevel) - PUBLISHED_POWER_LAW.a) / PUBLISHED_POWER_LAW.n)) * 86400000).toISOString().slice(0, 10);
+  const tc = (usdLevel: number): string => new Date(Date.UTC(2009, 0, 3) + Math.round(Math.pow(10, (Math.log10(usdLevel) - PUBLISHED_POWER_LAW.a) / PUBLISHED_POWER_LAW.n) - PUBLISHED_POWER_LAW.tOffset) * 86400000).toISOString().slice(0, 10);
   assert.equal(b.el("ms_1m").textContent, tc(1e6));
   assert.equal(b.el("ms_1m_sub").textContent, "$100k " + tc(1e5));
   const f = b.el("falsifiability").innerHTML;
@@ -917,9 +919,10 @@ test("Published power law: the explainer and the help popovers describe the publ
   const b = await boot({ model: "powerLaw", fitSource: "published" });
   const help = b.app.help as (k: string) => string | string[];
   const vh = (help("valuesSwitch") as string[]).join(" ");
-  assert.ok(vh.includes("1.0117e-17") && vh.includes("^5.82"), "the formula is built from the served block: " + vh);
+  assert.ok(vh.includes(Math.pow(10, PUBLISHED_POWER_LAW.a).toExponential(5)) && vh.includes("(1 + days since 3 Jan 2009)^" + PUBLISHED_POWER_LAW.n), "the formula is built from the served block: " + vh);
+  assert.ok(vh.includes("Porkopolis Economics's calendar price trend as of 8 Dec 2026"), vh);
   assert.ok(vh.includes("24 Nov 2026") && vh.includes("b1 = 5.722") && vh.includes("c = 0.1968"), vh);
-  assert.ok(/secondary sources/.test(vh) && /inferred by the app/.test(vh) && /neither is financial advice/.test(vh), vh);
+  assert.ok(!/secondary sources/.test(vh) && /inferred by the app/.test(vh) && /neither is financial advice/.test(vh), vh);
   assert.match(String(help("quantile")), /^Not available with published values/);
   assert.match(String(help("exponentN")), /published exponent/);
   // the shell carries the published explainer wording on the paragraphs it replaces
@@ -927,12 +930,12 @@ test("Published power law: the explainer and the help popovers describe the publ
   assert.equal(pubParas.length, 4, "three power-law paragraphs and one Refraction paragraph");
   assert.equal((DASHBOARD_HTML.match(/ data-pubrf="/g) || []).length, 2, "Refraction Caveats and the year-table footer");
   // names and dates are filled from the served block, never written into the shell
-  for (const n of ["Santostasi", "24 Nov 2026", "2026-11-24"]) assert.ok(!DASHBOARD_HTML.includes(n), "shell carries " + n);
+  for (const n of ["Santostasi", "24 Nov 2026", "2026-11-24", "8 Dec 2026", "2026-12-08"]) assert.ok(!DASHBOARD_HTML.includes(n), "shell carries " + n);
   assert.ok(DASHBOARD_HTML.includes("%PLSRC%") && DASHBOARD_HTML.includes("%RFDATE%"));
   assert.ok(vh.includes("Source note: " + PUB_BLOCK.powerLaw.note) && vh.includes("Source note: " + PUB_BLOCK.refraction.note), "notes shown");
-  assert.ok(/commonly attributed to Giovanni Santostasi/.test(vh) && /different data and a different method/.test(vh) && !/lands a little lower/.test(vh), vh);
+  assert.ok(/Porkopolis Economics's calendar price trend/.test(vh) && /different data, a different clock and a different date/.test(vh) && !/commonly/.test(vh), vh);
   // the client strings keep no copy of the published coefficients
-  for (const n of ["1.0117", "5.82", "5.722", "0.1968", "-29.445", "1.783144"]) {
+  for (const n of ["1.0117", "5.82", "5.722", "0.1968", "-29.445", "1.783144", "2.56983581", "5.706917052", "5.529186", "6.310509", "6.118487"]) {
     assert.ok(!APP_JS.includes(n) && !CHART_JS.includes(n) && !DASHBOARD_HTML.replace(APP_JS, "").replace(CHART_JS, "").includes(n), "client carries " + n);
   }
   const bt = String.fromCharCode(96);
@@ -995,7 +998,7 @@ test("CSV in Published mode: names carry 'published' (and the set's date); heade
   // live names unchanged
   assert.equal(rf.csvFileName(true, { fittedAt: "2026-07-12T09:30:00.000Z" }), "btc-refraction-year-end_2026-07-12.csv");
   // the power-law builder on the published payload: Year, Actual close, Trend
-  const pubPayload = { a: PUBLISHED_POWER_LAW.a, n: PUBLISHED_POWER_LAW.n, bandMode: "published", bandOffsets: {} };
+  const pubPayload = { a: PUBLISHED_POWER_LAW.a, n: PUBLISHED_POWER_LAW.n, tOffset: PUBLISHED_POWER_LAW.tOffset, bandMode: "published", bandOffsets: {} };
   const lines = plCsv(pubPayload, PRICE_ROWS, NO_HOLD, 2045).slice(1).split("\r\n");
   assert.equal(lines[0], "Year,Actual close,Trend");   // a bare payload (no published flag): the v0.1.5 label
   const flagged = plCsv({ ...pubPayload, published: true }, PRICE_ROWS, NO_HOLD, 2045).slice(1).split("\r\n");
@@ -1071,7 +1074,7 @@ test("Settings: the Values select is filled, sent only when changed, and validat
 
 // ---- the chart: Published feeds the same drawing paths a different payload ----
 
-const PUB_PL_PAYLOAD = { ...PL_MODEL, a: PUBLISHED_POWER_LAW.a, n: PUBLISHED_POWER_LAW.n, bandMode: "published", bandOffsets: {}, refraction: PUB_BLOCK.refraction, published: true };
+const PUB_PL_PAYLOAD = { ...PL_MODEL, a: PUBLISHED_POWER_LAW.a, n: PUBLISHED_POWER_LAW.n, tOffset: PUBLISHED_POWER_LAW.tOffset, bandMode: "published", bandOffsets: {}, refraction: PUB_BLOCK.refraction, published: true };
 function paintWith(payload: unknown, setup: (c: Record<string, (x: unknown) => void>) => void): Array<{ k: string; n: string; v: unknown }> {
   return paintChart((c) => { c.setModel!(payload); setup(c); });
 }

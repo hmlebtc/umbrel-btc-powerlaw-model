@@ -34,11 +34,12 @@
 // Marker: PLCHART_ENGINE
 
 import { REFRACTION_JS } from './refractionClient.js';
+import { TRENDS_JS } from './trendsClient.js';
 
 export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
 "use strict";
 (function () {
-` + REFRACTION_JS + String.raw`
+` + REFRACTION_JS + TRENDS_JS + String.raw`
   // ---- constants ----------------------------------------------------------
   var GENESIS = Date.UTC(2009, 0, 3);   // power-law epoch; t = days since this
   var DAY = 86400000;
@@ -142,6 +143,18 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   })();
   var RF_BY_KEY = {};
   (function () { for (var i = 0; i < RF_LINES.length; i++) RF_BY_KEY[RF_LINES[i].off] = RF_LINES[i]; })();
+
+  // ---- Power trends (v0.5.0) ----------------------------------------------
+  // The six trend lines from the shared snippet (TR.LINES), in the drawing paths'
+  // field names ("off" = legend/pref key, "pct"/"tip" = label). Only the lines of the
+  // current quantity (price or market cap) are ever visible.
+  var TR_LINES = [];
+  (function () {
+    for (var i = 0; i < TR.LINES.length; i++) {
+      var L = TR.LINES[i];
+      TR_LINES.push({ off: L.key, trend: L.trend, q: L.q, pct: L.name, tip: L.name, color: L.color, dash: L.dash, w: L.w, def: L.def });
+    }
+  })();
   // The filled zones between ladder lines, cool to hot (spec 6.3). Unlike the
   // power-law pairs they do not depend on which lines are toggled on: they are the
   // model's zones, and the Band fill toggle switches them as a set.
@@ -182,6 +195,12 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   var rf = null, hm = null;
   var rfNowRef = null;       // { h, ms, live }: the page's current height (U9 height rule)
   var mode = "powerLaw";
+  // Trends mode (v0.5.0): tr = { set (TR.makeSet), q: "price" | "marketCap" }; honoured
+  // only while the set, the heights and the model exist. trLines = per-line visibility.
+  var tr = null;
+  var trMc = null;           // cached market-cap series { src, hm, set, pts, prov }
+  prefs.trLines = {};
+  (function () { for (var i = 0; i < TR_LINES.length; i++) prefs.trLines[TR_LINES[i].off] = TR_LINES[i].def; })();
   prefs.rfLines = {};
   (function () { for (var i = 0; i < RF_LINES.length; i++) prefs.rfLines[RF_LINES[i].off] = RF_LINES[i].def; })();
   prefs.rfBandFill = true;
@@ -276,7 +295,8 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   }
 
   // trend + band prices at a given timestamp
-  function trendLogAt(ms) { return model.a + model.n * log10(daysCont(ms)); }
+  // (v0.5.0) model.tOff: a published set's clock offset (1 = 2009-01-03 is day 1); 0 for a live fit
+  function trendLogAt(ms) { return model.a + model.n * log10(daysCont(ms) + model.tOff); }
   function trendAt(ms) { return Math.pow(10, trendLogAt(ms)); }
   function bandAt(ms, off) { return Math.pow(10, trendLogAt(ms) + off); }
 
@@ -372,6 +392,27 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     }
     return { lo: lo, hi: hi };
   }
+
+  // ---- the data series drawn (v0.5.0) ---------------------------------------
+  // The price line in every mode except Trends / Market cap, where it is the daily
+  // market cap: close x coins(height of that day). Same shape ({t, v, flag}) so the
+  // drawing, tooltip and autoscale paths take either; the provisional ring follows.
+  function trOn() { return !!(mode === "trends" && tr && tr.set && hm && model); }
+  function trMcSeries() {
+    if (trMc && trMc.src === prices && trMc.hm === hm && trMc.set === tr.set) return trMc;
+    var pts = [], prov = null;
+    for (var i = 0; i < prices.length; i++) {
+      var p = prices[i], h = TR.heightFor(tr.set, hm, p.t), c = TR.coinsAt(h);
+      if (!(c > 0)) continue;
+      var rec = { t: p.t, v: p.v * c, flag: p.flag };
+      pts.push(rec);
+      if (p === provisional) prov = rec;
+    }
+    trMc = { src: prices, hm: hm, set: tr.set, pts: pts, prov: prov };
+    return trMc;
+  }
+  function series() { return (trOn() && tr.q === "marketCap") ? trMcSeries().pts : prices; }
+  function provPoint() { return (trOn() && tr.q === "marketCap") ? trMcSeries().prov : provisional; }
 
   // =========================================================================
   //  ACTIVE MODEL — the one indirection between "which model" and the drawing
@@ -611,7 +652,62 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     cautionText: function () { return ["far range: well beyond", "the author's five-year", "projections"]; }
   };
 
-  function am() { return rfOn() ? RF_MODEL : PL_MODEL; }
+  // (v0.5.0) Power trends: no bands, no zones, no oscillator guides, no hatch. The
+  // centre (crosshair dot) is the calendar trend of the quantity shown.
+  function trVisible(key) {
+    var L = TR.BY_KEY[key];
+    return !!(L && tr && L.q === tr.q && prefs.trLines[key] === true);
+  }
+  function trValueAt(ms, key) { return TR.lineAt(tr.set, hm, key, ms); }
+  function trCalKey() { return tr && tr.q === "marketCap" ? "trMc" : "trPc"; }
+  var TR_MODEL = {
+    lines: TR_LINES,
+    visible: trVisible,
+    valueAt: trValueAt,
+    centerAt: function (ms) { return trValueAt(ms, trCalKey()); },
+    drawCenter: false,
+    fillOn: function () { return false; },
+    fills: function () { return []; },
+    envelope: function () {
+      var keys = [], i;
+      for (i = 0; i < TR_LINES.length; i++) if (trVisible(TR_LINES[i].off)) keys.push(TR_LINES[i].off);
+      return function (ms) {
+        var lo = Infinity, hi = -Infinity;
+        for (var k = 0; k < keys.length; k++) {
+          var v = trValueAt(ms, keys[k]);
+          if (!(v > 0) || !isFinite(v)) continue;
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        return [lo, hi];
+      };
+    },
+    oscRange: function () { return { lo: 0.3, hi: 3 }; },
+    oscGuides: function () {},
+    tipRows: function (ms, pricePt) {
+      var rows = [], h = TR.heightFor(tr.set, hm, ms), mc = tr.q === "marketCap";
+      rows.push(row("Date", fmtDate(ms) + "  (day " + Math.round(TR.calendarX(utcMidnight(ms))) + ")", C.axis));
+      rows.push(row("Block height", isFinite(h) ? Math.round(h).toLocaleString("en-US") + (utcMidnight(ms) > tr.set.lastMs ? " (proj.)" : "") : "—", C.axis));
+      if (pricePt) {
+        rows.push(row(mc ? "Market cap" : "Price", fmtUSD(pricePt.v) + (pricePt.flag === 1 ? " (prov.)" : ""), C.price));
+        var cal = trValueAt(pricePt.t, trCalKey());
+        if (cal > 0) rows.push(row("Multiple", (pricePt.v / cal).toFixed(2) + "x calendar", C.axis));
+      }
+      var items = [], vi;
+      for (vi = 0; vi < TR_LINES.length; vi++) {
+        var bl = TR_LINES[vi];
+        if (!trVisible(bl.off)) continue;
+        var v = trValueAt(ms, bl.off);
+        if (isFinite(v)) items.push({ label: bl.tip, val: v, color: bl.color });
+      }
+      items.sort(function (a, b) { return b.val - a.val; });
+      for (vi = 0; vi < items.length; vi++) rows.push(row(items[vi].label, fmtUSD(items[vi].val), items[vi].color));
+      return rows;
+    },
+    cautionText: function () { return null; }
+  };
+
+  function am() { return rfOn() ? RF_MODEL : (trOn() ? TR_MODEL : PL_MODEL); }
 
   // =========================================================================
   //  AUTOSCALE — choose the price y-domain that fits the current view
@@ -633,8 +729,9 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
       if (high > hi) hi = high;
     }
     // fold in visible price points so the green line is never clipped
-    for (i = 0; i < prices.length; i++) {
-      var p = prices[i];
+    var ser = series();
+    for (i = 0; i < ser.length; i++) {
+      var p = ser[i];
       if (p.t < view.min || p.t > view.max) continue;
       if (p.v < lo) lo = p.v;
       if (p.v > hi) hi = p.v;
@@ -654,8 +751,9 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     var lo = 0.3, hi = 3;
     var A = am();
     if (model) { var rg = A.oscRange(); lo = rg.lo; hi = rg.hi; }
-    for (var i = 0; i < prices.length; i++) {
-      var p = prices[i];
+    var ser = series();
+    for (var i = 0; i < ser.length; i++) {
+      var p = ser[i];
       if (p.t < view.min || p.t > view.max) continue;
       var r = p.v / A.centerAt(p.t);
       if (r > 0 && r < lo) lo = r;
@@ -966,13 +1064,14 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   }
 
   function drawPrice(ctx) {
-    if (!prices.length) return;
+    var ser = series(), prov = provPoint();
+    if (!ser.length) return;
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = C.price;
     ctx.beginPath();
     var started = false;
-    for (var i = 0; i < prices.length; i++) {
-      var p = prices[i];
+    for (var i = 0; i < ser.length; i++) {
+      var p = ser[i];
       if (p.t > view.max + DAY) break;             // sorted; nothing further is visible
       if (p.t < view.min - DAY) continue;
       var x = xToPx(p.t), y = yToPx(p.v);
@@ -980,8 +1079,8 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     }
     ctx.stroke();
     // provisional today point drawn as a hollow ring
-    if (provisional) {
-      var px = xToPx(provisional.t), py = yToPx(provisional.v);
+    if (prov) {
+      var px = xToPx(prov.t), py = yToPx(prov.v);
       ctx.lineWidth = 2; ctx.strokeStyle = C.price;
       ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.stroke();
     }
@@ -1029,6 +1128,7 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   // Dim/hatch the region beyond the stated model validity year.
   function drawCaution(ctx) {
     if (!model) return;
+    if (!am().cautionText()) return;   // (v0.5.0) the Trends view has no hatch
     var startMs = Date.UTC(model.caution + 1, 0, 1);
     var x0 = xToPx(startMs);
     if (x0 >= G.ml + G.mw) return;
@@ -1102,13 +1202,14 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
 
   // binary search for the price point nearest a timestamp
   function nearestPrice(ms) {
-    if (!prices.length) return null;
-    var lo = 0, hi = prices.length - 1;
+    var ser = series();
+    if (!ser.length) return null;
+    var lo = 0, hi = ser.length - 1;
     while (lo < hi) {
       var mid = (lo + hi) >> 1;
-      if (prices[mid].t < ms) lo = mid + 1; else hi = mid;
+      if (ser[mid].t < ms) lo = mid + 1; else hi = mid;
     }
-    var a = prices[lo], b = prices[lo > 0 ? lo - 1 : 0];
+    var a = ser[lo], b = ser[lo > 0 ? lo - 1 : 0];
     return (Math.abs(a.t - ms) <= Math.abs(b.t - ms)) ? a : b;
   }
 
@@ -1205,9 +1306,9 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     ctx.save();
     ctx.beginPath(); ctx.rect(G.ml, G.ot, G.mw, G.oh); ctx.clip();
     ctx.lineWidth = 1.4;
-    var prev = null;
-    for (var i = 0; i < prices.length; i++) {
-      var p = prices[i];
+    var prev = null, ser = series();
+    for (var i = 0; i < ser.length; i++) {
+      var p = ser[i];
       if (p.t < view.min - DAY) { prev = p; continue; }
       if (p.t > view.max + DAY) break;
       var r = p.v / A.centerAt(p.t);
@@ -1484,7 +1585,7 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     // Carry all thirteen offsets; the newer keys may be undefined on old fits and
     // every drawing path guards on linePresent() before touching them.
     model = {
-      a: m.a, n: m.n,
+      a: m.a, n: m.n, tOff: (typeof m.tOffset === "number" && isFinite(m.tOffset)) ? m.tOffset : 0,
       off: {
         p0001: off.p0001, p005: off.p005, p025: off.p025, p10: off.p10, p165: off.p165,
         p25: off.p25, p50: off.p50, p75: off.p75, p835: off.p835,
@@ -1529,7 +1630,7 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     var presetChanged = next.preset !== undefined && next.preset !== prefs.preset;
     for (var k in next) {
       if (!Object.prototype.hasOwnProperty.call(next, k)) continue;
-      if ((k === "bands" || k === "rfLines") && next[k] && typeof next[k] === "object") {
+      if ((k === "bands" || k === "rfLines" || k === "trLines") && next[k] && typeof next[k] === "object") {
         // merge onto the existing per-line visibility map rather than replacing it
         var nb = {}, cur = prefs[k] || {};
         for (var bk in cur) { if (Object.prototype.hasOwnProperty.call(cur, bk)) nb[bk] = cur[bk]; }
@@ -1584,7 +1685,14 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
   // "powerLaw" | "refraction". Honoured only while the fit and the heights exist
   // (rfOn()); otherwise the power-law drawing stays in place.
   function setMode(name) {
-    mode = name === "refraction" ? "refraction" : "powerLaw";
+    mode = name === "refraction" ? "refraction" : (name === "trends" ? "trends" : "powerLaw");
+    hover = null; hideTooltip();
+    scheduleDraw();
+  }
+  // (v0.5.0) The trends set to draw ({ set: TR.makeSet(...), q: "price" | "marketCap" })
+  // or null. Used only in mode "trends"; without it the power-law drawing stays.
+  function setTrends(t) {
+    tr = (t && t.set) ? { set: t.set, q: t.q === "marketCap" ? "marketCap" : "price" } : null;
     hover = null; hideTooltip();
     scheduleDraw();
   }
@@ -1604,6 +1712,7 @@ export const CHART_JS: string = String.raw`/* PLCHART_ENGINE */
     setHeights: setHeights,
     setNow: setNow,
     setMode: setMode,
+    setTrends: setTrends,
     _columnCache: columnCache,
     fmtUSD: fmtUSD
   };

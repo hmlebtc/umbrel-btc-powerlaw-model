@@ -65,7 +65,7 @@ const SPOT_SOURCE_KEYS: Array<keyof EnabledSources> = [
 ];
 
 const BAND_MODES: BandMode[] = ['pointInTime', 'fullSample', 'quantileRegression'];
-const MODELS: ModelKind[] = ['powerLaw', 'refraction'];
+const MODELS: ModelKind[] = ['powerLaw', 'refraction', 'trends'];
 const FIT_SOURCES: FitSource[] = ['live', 'published'];
 const SOURCE_MODES: SourceMode[] = ['auto', 'manual'];
 

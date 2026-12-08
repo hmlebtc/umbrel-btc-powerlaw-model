@@ -22,7 +22,11 @@ whole page between the two; power-law mode is unchanged from v0.1.8. See [The Re
 **Values: Live refit | Published** switch next to it chooses between the app's own refit (the default) and
 the models' published constants; see [Live and published values](#live-and-published-values). Since v0.4.0
 the Refraction view (Live refit) adds a record-low line and a walk-forward stress line under the 0.1% floor;
-see [Record low and stress lines](#record-low-and-stress-lines).
+see [Record low and stress lines](#record-low-and-stress-lines). Since v0.5.0 a third mode, **Trends**, shows
+six power trends of price and market cap on a calendar clock and a block-height clock, with a fit-statistics
+table and a projections table, after Porkopolis Economics' power trend page (an independent re-implementation);
+see [Trends](#trends). With Values set to Published, the power law now shows Porkopolis Economics' calendar
+price trend; it replaces the set shown by v0.3.0 and v0.4.0.
 
 ## The model
 
@@ -218,9 +222,9 @@ dashboard says which series was used. The two series differ slightly, and the di
 November 2026 the fallback measured 0.3% below his 50th-percentile line, 1.4% above his 0.1th, and 4.7% below
 his 99.9th - so the fallback is fine for the middle of the fan and moves the top line by several percent.
 
-**Switching models.** Use the **Model: Power law | Refraction** pill pair at the start of the chart's control
+**Switching models.** Use the **Model: Power law | Refraction | Trends** pills at the start of the chart's control
 row, or the **Model** select in the Settings drawer; both read and write the same server-side `model`
-setting, so the choice follows you across devices. Changing it never triggers a refit - both models are
+setting, so the choice follows you across devices. Changing it never triggers a refit - all models are
 fitted on every refit. If there is no Refraction fit yet (for example, too few usable closes or no height
 data), the Refraction pill is disabled, with the reason on hover, and the page stays in power-law mode. In
 Refraction mode the whole page follows the switch:
@@ -319,15 +323,136 @@ it; a different spacing, horizon or training length gives a somewhat different m
 constants were chosen, not fitted. Both are recomputed from the app's own data at each refit, so they move
 when the data does.
 
+## Trends
+
+Since v0.5.0 the **Trends** pill shows six power trends, after Porkopolis Economics' "power trend" page (as
+shown on 8 December 2026). This is an independent re-implementation: in Live refit every number is computed by
+the app from its own data at each refit; nothing is copied from his page except the Published set (see below).
+The app is not affiliated with, endorsed by, or reviewed by Porkopolis Economics, and any error here is this
+app's, not his.
+
+**Definitions.**
+
+- Day index `d(date)` = whole UTC days since 2009-01-03.
+- Calendar clock: `x = 1 + d` (2009-01-03 is day 1). Blocktime clock: `x = 1 + h / 144`, with `h` the true chain
+  height at the end of that UTC day. For a date after the last observation, `h = h_last + 144 x (days after the
+  last observation)`.
+- Coins outstanding at height `h`: the protocol schedule, the sum over blocks `0..h` of `50 / 2^floor(i / 210000)`
+  with the genesis block included, in closed form (`h = 978,943` gives 20,121,700; `h = 57,093` gives 2,854,700).
+- Market cap = daily close x coins(h).
+- Four fits, each an ordinary least-squares regression of `ln y` on `ln x` over every observation with `y > 0`:
+  price on each clock and market cap on each clock, reported as `y = A x^B` with `R² = 1 - SSE/SST`, the error
+  `RMSE = sqrt(mean squared residual)` and the bias (mean residual), both in natural-log units and in sample.
+- Six trends: the four fits, plus "price x coins" on each clock: that clock's price trend times coins(h) on the
+  same date. These two carry the A, B and R² of their price fit and have no error, rank or test of their own.
+
+**Data.** The fits use the same sample as the Refraction model: Coin Metrics daily closes with their true
+heights when available, else the app's own daily series joined with the stored heights. If there is no such
+sample (no block heights), there is no trends block and the Trends pill says it is not available yet. A model
+saved by an earlier version has none either; Trends appears after the first refit following the update, which
+the app starts on its own shortly after it starts when it finds a model without trends and stored block heights. A
+failure of the trends fit is logged once in Activity and never fails the refit or the other two models.
+
+**Fit statistics table** (eight rows: Price (data); Price power trend, calendar; Price power trend, blocktime;
+Power price x coins, calendar; Power price x coins, blocktime; Market cap (data); Market cap power trend,
+calendar; Market cap power trend, blocktime). Columns: Fit from (2009-01-03, the clock origin, for trend rows)
+and Fit end (the last observation); First date / First value (the first observation; for trend rows the trend
+on that date); Last date / Last value; Multiple (data rows: the last value divided by the calendar trend of
+the same series on that date); CAGR = `(last / first)^(365.25 / days between) - 1`; TTM = the value on the last
+date over the value 365 days earlier, minus 1 (data rows use the observation 365 days earlier, or the nearest
+earlier one; when that one is more than 7 days before the 365-day date, the data rows' TTM is left empty); Doubling (trend rows) = `ln 2 / ln(1 + TTM)` in years; Intercept A, Slope B, R², Error (RMSE),
+Bias; Error rank (1 of 2 / 2 of 2 within each calendar-vs-blocktime pair, the lower error ranking 1); and the
+Diebold-Mariano comparison. Above the table each fit has a caption in his style, ending "the value doubles each
+time the time since the fit began grows by p%", with `p = 2^(1/B) - 1`.
+
+**Diebold-Mariano.** For each pair (calendar vs blocktime, same series, same days) the loss differential is
+`d_i = e_cal,i^2 - e_blk,i^2` (in-sample log residuals) and the statistic is `mean(d) / sqrt(LRV / n)`, with a
+Bartlett-kernel (Newey-West) long-run variance and the Andrews (1991) AR(1) automatic bandwidth
+`L = 1.1447 x (alpha1 x n)^(1/3)`, `alpha1 = 4 rho^2 / ((1 - rho)^2 (1 + rho)^2)`, `rho` the lag-1 autocorrelation
+of `d`, capped at `n - 1`; the p-value is two-sided from the normal distribution. As in his table, the calendar
+row shows the statistic "vs blocktime" and the blocktime row the same number with the sign flipped. **Porkopolis
+Economics does not publish his method.** This is a standard form that lands near his figures but not on them:
+on Coin Metrics data to 7 December 2026 it gives about 1.30 for price and 1.65 for market cap, where he prints
+1.484 and 1.665. His table also prints a second p-value in brackets whose method could not be identified, so
+Live shows no bracketed value.
+
+**Projections table** (six rows: price trend calendar and blocktime, price x coins calendar and blocktime, market
+cap trend calendar and blocktime). Columns: in 1, 2, 3, 4, 5, 10, 15 and 20 years - the same month and day that
+many years after the last observation (29 February falls back to 28 February) - and 31 December 2050. Blocktime
+values and coins use the projected height rule above. These are the lines extended, not forecasts.
+
+**Dashboard.** A **Quantity: Price | Market cap** control (remembered per device). Price shows the daily close
+with the calendar (solid) and blocktime (dashed) price trends; Market cap shows the daily market cap with the
+two market cap trends and the two price x coins lines (lighter, dotted). Legend chips toggle each line; the
+tooltip lists the visible lines; the range pills, Date / Log-days X axis, Log / Linear Y axis and halving
+markers work as in the other modes. There are no bands, zones or oscillator in this mode, and the cards that
+belong to the other two modes (band controls, percentile readouts, milestones, the fit checks, the year-end and
+percentile tables, My holdings) are hidden while it is shown. The readouts show the last close, the market cap,
+each visible trend today and the multiple. Both tables export full-precision CSV:
+`btc-trends-statistics_<fit date>.csv` and `btc-trends-projections_<fit date>.csv` (with `published_2026-12-08`
+in place of the fit date in Published mode).
+
+**Live refit on the real data, for reference.** On Coin Metrics daily closes from 18 July 2010 to 7 December 2026
+(5,987 closes) the Live fits are about: price calendar `A = 4.86e-17`, `B = 5.629`, `R² = 0.9616`; price blocktime
+`A = 1.15e-16`, `B = 5.493`, `R² = 0.9651`; market cap calendar `A = 6.83e-12`, `B = 6.211`, `R² = 0.9656`; market
+cap blocktime `A = 1.71e-11`, `B = 6.064`, `R² = 0.9705`. His printed fits are close to these but not equal: his
+price history starts on 22 May 2010, Coin Metrics' on 18 July 2010, and the first weeks of a log-log fit weigh
+heavily on A and B.
+
+**Published trends.** With Values set to Published, the lines, the projections and the trend rows of the
+statistics table use Porkopolis Economics' trends as printed on 8 Dec 2026, evaluated on the app's own dates and
+heights (so "last value" is at the app's last observation date). The R², error and Diebold-Mariano cells show
+his printed figures, labelled "as printed 8 Dec 2026" (including his bracketed p-values, 0.142 and 0.062); bias,
+which he does not print, shows "not published". The data rows (price, market cap) are the app's own data in both
+modes. His printed values are price calendar `A = 2.57e-17`, `B = 5.71`, `R² = 0.9613`, error 0.729; price
+blocktime `8.60e-17`, `5.53`, `0.9672`, `0.672`; market cap calendar `3.01e-12`, `6.31`, `0.9644`, `0.773`;
+market cap blocktime `1.10e-11`, `6.12`, `0.9718`, `0.687`; Diebold-Mariano `+1.484 / -1.484`, p 0.138 [0.142]
+for price and `+1.665 / -1.665`, p 0.096 [0.062] for market cap.
+
+Because his printed B values are rounded, the lines use constants back-solved so that they reproduce his printed
+table, with the clocks defined above: price calendar `A = 2.56983581e-17`, `B = 5.706917052`; market cap calendar
+`A = 3.009181e-12`, `B = 6.310509`; price blocktime `A = 8.5162e-17`, `B = 5.529186`; market cap blocktime
+`A = 1.092202e-11`, `B = 6.118487`. The calendar price constants are the solution of a linear program over every
+printed calendar price cell ($0.07 on 22 May 2010, $154.35K on 8 Dec 2026 and every projection). Evaluated on his
+dates (price from 8 Dec 2026, market cap from 5 Dec 2026) with the app's heights (979,214 on 7 Dec 2026, 978,943
+on 5 Dec 2026, 144 blocks a day after), the constants reproduce his printed values and projections within their
+rounding except **exactly three cells, each one unit off in the last printed digit**: the 3-year blocktime price
+($302.25K against his $302.26K) and the 20-year and 31 Dec 2050 price x coins calendar cells ($232.91T and
+$416.56T against his $232.92T and $416.57T). The tests check every cell and name these three. The blocktime
+constants do **not** reproduce his printed A (8.60e-17 / 1.10e-11) or his 2010 values, because his block-height
+series is not published.
+
+In the app, the Published projection columns are anniversaries of the **app's** last close, and the "Fit end"
+column shows his dates (8 Dec 2026 for the price and price x coins rows, 5 Dec 2026 for the market cap rows). So
+the Published projections differ from his printed cells, which are anchored on 8 Dec 2026 (price) and 5 Dec 2026
+(market cap); the constants reproduce his table when evaluated on his dates, as above. The constants live
+only in `src/published.ts`; Live never reads them.
+
+**Caveats.** Each trend is fitted to the same history it is drawn over; a high R² on a log-log fit of a series
+that rose many orders of magnitude is cheap evidence (see [Limitations](#limitations--honest-caveats)); the
+in-sample errors are strongly autocorrelated, which is why the Diebold-Mariano test needs a long-run variance
+and why its result depends on the bandwidth rule. The trends describe the past; they are not forecasts or
+targets, and not financial advice.
+
+**API.** `/api/model.trends` (additive) carries the four fits (`A`, `lnA`, `B`, `r2`, `rmse`, `bias`, `n`,
+`dataStart`, `dataEnd`), `dieboldMariano.price` / `.marketCap` (`statistic`, `pValue`, `bandwidth`, `rho`,
+`meanLossDiff`, `n`; `null` fields when not computable), the sample `anchor` (first, last, the observation a year
+earlier), the `conventions`, `priceSeries`, `fitMs` and `tables` (`statistics`, `projections`).
+`/api/status.trends` carries the six trends on today's date (`values`, `heightNow`) and the last observation's
+`data` and `multiples`. `/api/model.published.trends` is the Published set (with its own `tables` when the live
+fit supplies the dates and heights), and `/api/status.published.trends` the Published trends today. The Python
+reference used to validate the engine is `scripts/reference/trends_reference.py`; its fixture-era output is
+generated into `src/fixtures/trendsGolden.ts` by `scripts/gen_trends_golden_ts.py`.
+
 ## Live and published values
 
 A **Values: Live refit | Published** switch sits next to the Model switch above the chart, and the same
 choice is the **Values** select in the Settings drawer (`fitSource`). Both read and write the same
 server-side setting, so the choice follows you across devices. Switching only changes what is displayed: it
 never starts a refit, and the live refit keeps running on its schedule whichever you view. In Published mode
-a chip on the page says "published values - not refit", and the Year-end table's CSV export carries
-"published" in its file name (`btc-powerlaw-year-end_published.csv`,
-`btc-refraction-year-end_published_2026-11-24.csv`) instead of the fit date. If the server does not send the
+a chip on the page says "published values - not refit", and the CSV exports carry "published" in their file
+names (`btc-powerlaw-year-end_published_2026-12-08.csv`, `btc-refraction-year-end_published_2026-11-24.csv`,
+`btc-trends-statistics_published_2026-12-08.csv`) instead of the fit date. If the server does not send the
 published block (an older server), the Published option is disabled and the page stays Live.
 
 - **Live refit** (the default) is everything described in the rest of this README: each model fitted to the
@@ -345,10 +470,14 @@ anchor), `0.1141`, `0.213687`, `0.530684`, `0.966844`, `1.441771`, `1.783144`. T
 single row of the 24 Nov table; the others are solved with the coefficients pinned at the rounded values
 above (the 1% value from the table's single 1% cell).
 
-**Published power law.** Giovanni Santostasi's fixed trend formula, `price = 1.0117e-17 x (days since
-2009-01-03)^5.82`, i.e. `n = 5.82` and `a = log10(1.0117e-17)` in this app's convention `log10(price) = a +
-n * log10(t)`. **These constants are the commonly quoted form of the formula, taken from secondary sources;
-they were not confirmed on the author's own page.** It is a trend only. The power-law view keeps the price
+**Published power law.** Since v0.5.0, Porkopolis Economics' calendar price power trend from his power trend
+page as shown on 8 Dec 2026, `price = 2.56983581e-17 x (1 + days since 2009-01-03)^5.706917052`: `n = 5.706917052`,
+`a = log10(2.56983581e-17)` and a clock offset `tOffset = 1` in this app's convention
+`log10(price) = a + n * log10(t + tOffset)` (his calendar clock counts 2009-01-03 as day 1, the app's `t` as day
+0). He prints `A = 2.57e-17` and `B = 5.71`; because the printed B is rounded, the line uses the back-solved
+constants of the Published trends set (see [Trends](#trends)), which give $154.35K on 8 Dec 2026, his printed
+value. It replaces the set shown by v0.3.0 and v0.4.0. The app is not affiliated with, endorsed by, or reviewed
+by Porkopolis Economics. It is a trend only. The power-law view keeps the price
 line, the trend line, the halving markers and the projection, and the year-end table becomes Year | Actual
 close | Trend.
 
@@ -514,7 +643,7 @@ dashboard can flag exactly what didn't take.
 | Spot poll interval (minutes) | `spotPollMinutes` | `BPL_SPOT_POLL_MINUTES` | `5` (range 1-60) |
 | Projection end year | `projectionEndYear` | `BPL_PROJECTION_END_YEAR` | `2045` (range 2030-2055) |
 | Band mode | `bandMode` | `BPL_BAND_MODE` | `pointInTime` (or `fullSample`, `quantileRegression`) |
-| Model | `model` | `BPL_MODEL` | `powerLaw` (or `refraction`) |
+| Model | `model` | `BPL_MODEL` | `powerLaw` (or `refraction`, `trends`) |
 | Values | `fitSource` | `BPL_FIT_SOURCE` | `live` (or `published`) |
 | Source mode | `sourceMode` | `BPL_SOURCE_MODE` | `auto` (or `manual`) |
 | Enabled sources (manual mode only) | `enabledSources.<name>` | - | all `true`, including the two added in v0.2.0, `enabledSources.coinmetrics` and `enabledSources.blockstream` |
@@ -533,8 +662,8 @@ manual` that lacks the two keys gets them switched **off** (you chose your outbo
 activity event says how to enable them in Settings; until then the Refraction fit falls back to the app's own
 price series and the height data comes from the bundled snapshot plus mempool.space.
 
-`model` chooses which model the dashboard shows; it never triggers a refit, because both models are fitted
-every time. An older `settings.json` without `model` or without the two new source keys loads unchanged, with
+`model` chooses which model the dashboard shows; it never triggers a refit, because all of them are fitted
+every time (`trends` since v0.5.0). An older `settings.json` without `model` or without the two new source keys loads unchanged, with
 `model` defaulting to `powerLaw` and, outside manual mode, the new sources to `true`. **Band mode** applies to the power-law model
 only. No new "must stay enabled" rule was added for the new sources: if no height source is enabled or
 reachable, the Refraction model is simply unavailable and the power-law side is unaffected.
@@ -544,7 +673,8 @@ constants (`published`); like `model` it is a display choice and never triggers 
 is rejected field-by-field like the others. An older `settings.json` without it loads unchanged as `live`. A
 `PUT /api/settings` that changes only `model` and/or `fitSource` does not add a "settings updated" entry to the
 activity feed. The published constants themselves are not configurable. Over the API, `/api/model` gains a
-static `published` block (`powerLaw` and `refraction` sets with their `source`, `asOf` and `note`) and
+static `published` block (`powerLaw`, `refraction` and, since v0.5.0, `trends` sets with their `source`,
+`asOf` and `note`; `powerLaw` also carries `tOffset`) and
 `/api/status` gains an optional `published` block (the published sets evaluated now: the power-law fair value
 and deviation, and, when a block height is known, the Refraction lines, deviation and an approximate
 percentile); both are additive, so nothing existing changes shape.
@@ -619,9 +749,18 @@ this app tries to surface these caveats rather than bury them:
   from his tables for two closes and reproduce them to better than 0.1% (see above), not exactly. A percentile
   read between the nine lines is an estimate. The set is a snapshot of one day (24 Nov 2026) and does not
   update with the chain.
-- **Published values: the power-law constants are unverified at the source.** `1.0117e-17` and `5.82` are the
-  commonly quoted form of Santostasi's formula, taken from secondary sources and not confirmed on the author's
-  own page, and the formula is a trend only: no bands, so no percentile, `R²` or `sigma` in that mode.
+- **Published values: the power-law and trends constants are back-solved.** His printed A and B are rounded,
+  so the lines use constants back-solved from his printed table; exactly three printed cells land one unit
+  off in the last printed digit (the 3-year blocktime price, and the 20-year and 31 Dec 2050 price x coins
+  calendar cells), and the blocktime constants do not
+  reproduce his printed A or his 2010 values (his block-height series is not published). The power-law set is
+  a trend only: no bands, so no percentile, `R²` or `sigma` in that mode.
+- **Trends: the Diebold-Mariano method is a reconstruction.** Porkopolis Economics does not publish his method;
+  the Live value uses a standard form that lands near his printed figures but not on them, and his bracketed
+  second p-value could not be identified, so Live shows none. The test also assumes the fit errors are what is
+  being compared, on the same sample that produced them (in sample).
+- **Trends: data start.** His price history starts on 22 May 2010, the app's Coin Metrics closes on 18 July
+  2010; the first weeks matter for a log-log fit, so Live lands near his numbers, not on them.
 - **Refraction: the record-low and stress lines are not floors.** They record the deepest close so far and
   the worst walk-forward miss of an earlier 0.1% line; daily closes can go below both, and one episode can
   set either. See [Record low and stress lines](#record-low-and-stress-lines).
