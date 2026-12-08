@@ -244,6 +244,28 @@ const PAGE_HEAD: string = String.raw`<!doctype html>
   #valuesCtl .seg { white-space: nowrap; }
   .pub-note { font-size: 11.5px; color: var(--faint); }
   .pt-stats { margin-bottom: 12px; }
+  /* v0.5.0 Trends: the two wide tables scroll inside their card (sticky first column),
+     never the page; captions in the author's style above the statistics */
+  .tr-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--border); border-radius: 10px; -webkit-overflow-scrolling: touch; }
+  table.trtable { border-collapse: separate; border-spacing: 0; font-size: 12.5px; font-variant-numeric: tabular-nums; min-width: 100%; }
+  .trtable th, .trtable td { padding: 6px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border); }
+  .trtable tbody tr:last-child th, .trtable tbody tr:last-child td { border-bottom: none; }
+  .trtable thead th { background: var(--card2); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; vertical-align: bottom; border-bottom: 1px solid var(--border2); }
+  .trtable .th-sub { display: block; text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--faint); font-size: 10.5px; margin-top: 1px; }
+  .trtable th:first-child, .trtable td:first-child { position: sticky; left: 0; z-index: 1; background: var(--card); text-align: left; box-shadow: 1px 0 0 var(--border); }
+  .trtable thead th:first-child { z-index: 2; background: var(--card2); }
+  .trtable tbody th { font-weight: 600; color: var(--text); }
+  .trtable tr.tr-data th, .trtable tr.tr-data td { background-color: rgba(66,160,76,0.07); }
+  .trtable tr.tr-data th:first-child { background: #1a2a2a; }
+  .trtable tr.tr-coins th, .trtable tr.tr-coins td { color: var(--muted); }
+  .trtable .tr-sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+  .trtable .tr-np { color: var(--faint); font-style: italic; }
+  .tr-captions { font-size: 12.5px; color: var(--muted); margin: 0 0 12px; line-height: 1.5; }
+  .tr-captions div + div { margin-top: 4px; }
+  .tr-captions b { color: var(--text); font-weight: 600; }
+  .tr-csv { font-size: 12px; padding: 5px 11px; margin-left: auto; }
+  #trQtyCtl .seg { white-space: nowrap; }
+  .tr-ready { align-self: center; cursor: help; }
   table.ptable { font-size: 13.5px; }
   .ptable th .th-sub { display: block; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--faint); font-size: 10.5px; margin-top: 1px; }
   .ptable .pt-line-in { display: inline-flex; align-items: center; gap: 8px; }
@@ -346,6 +368,10 @@ const PAGE_HEAD: string = String.raw`<!doctype html>
     .ptable .th-word { display: none; }
     #pctTableCard .usd-full { display: none; }
     #pctTableCard .usd-abbr { display: inline; }
+    .trtable th, .trtable td { padding: 5px 7px; }
+    table.trtable { font-size: 12px; }
+    /* the sticky series column wraps so the numbers keep room beside it */
+    .trtable tbody th:first-child { white-space: normal; min-width: 118px; max-width: 140px; line-height: 1.3; }
   }
 </style>
 </head>
@@ -391,7 +417,7 @@ const PAGE_BODY: string = String.raw`</span>
 
 <main>
   <section class="card" id="readoutsCard" aria-label="Model readouts">
-    <div class="ro-grid">
+    <div class="ro-grid" id="roMain">
       <div class="ro"><div class="ro-l"><span data-rf="Fair value now">Fair value now</span> <button class="infobtn" type="button" data-help="fairValue" aria-label="About: Fair value now" data-rf-aria="About: Fair value now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_fairValue">&mdash;</div><div class="ro-sub" id="ro_fairValue_sub" data-rf="50% line today">trend price today</div></div>
       <div class="ro"><div class="ro-l"><span data-rf="Deviation">Deviation</span> <button class="infobtn" type="button" data-help="deviation" aria-label="About: Deviation" data-rf-aria="About: Deviation" aria-expanded="false">i</button></div><div class="ro-v" id="ro_deviation">&mdash;</div><div class="ro-sub" id="ro_deviation_sub" data-rf="spot vs fair value">spot vs trend</div></div>
       <div class="ro"><div class="ro-l"><span data-rf="Current percentile">Current quantile</span> <button class="infobtn" type="button" data-help="quantile" aria-label="About: Current quantile" data-rf-aria="About: Current percentile" aria-expanded="false">i</button></div><div class="ro-v" id="ro_quantile">&mdash;</div><div class="ro-sub" id="ro_quantile_sub" data-rf="where spot sits on the ladder">residual percentile</div></div>
@@ -406,11 +432,22 @@ const PAGE_BODY: string = String.raw`</span>
       <div class="ro" id="ro_rlow_tile" style="display:none"><div class="ro-l">Record low now <button class="infobtn" type="button" data-help="rfRecordLow" aria-label="About: Record low now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_rlow">&mdash;</div><div class="ro-sub" id="ro_rlow_sub"></div></div>
       <div class="ro" id="ro_rstress_tile" style="display:none"><div class="ro-l">Stress now <button class="infobtn" type="button" data-help="rfStress" aria-label="About: Stress now" aria-expanded="false">i</button></div><div class="ro-v" id="ro_rstress">&mdash;</div><div class="ro-sub" id="ro_rstress_sub"></div></div>
     </div>
+    <div class="ro-grid" id="trReadouts" style="display:none">
+      <div class="ro"><div class="ro-l">Last close <button class="infobtn" type="button" data-help="trClose" aria-label="About: Last close" aria-expanded="false">i</button></div><div class="ro-v" id="tr_close">&mdash;</div><div class="ro-sub" id="tr_close_sub"></div></div>
+      <div class="ro"><div class="ro-l">Market cap <button class="infobtn" type="button" data-help="trMcap" aria-label="About: Market cap" aria-expanded="false">i</button></div><div class="ro-v" id="tr_mcap">&mdash;</div><div class="ro-sub" id="tr_mcap_sub"></div></div>
+      <div class="ro" id="tr_t_trPc"><div class="ro-l">Calendar trend now <button class="infobtn" type="button" data-help="trTrendNow" aria-label="About: Trend now" aria-expanded="false">i</button></div><div class="ro-v" id="tr_v_trPc">&mdash;</div><div class="ro-sub" id="tr_s_trPc"></div></div>
+      <div class="ro" id="tr_t_trPb"><div class="ro-l">Blocktime trend now <button class="infobtn" type="button" data-help="trTrendNow" aria-label="About: Trend now" aria-expanded="false">i</button></div><div class="ro-v" id="tr_v_trPb">&mdash;</div><div class="ro-sub" id="tr_s_trPb"></div></div>
+      <div class="ro" id="tr_t_trMc" style="display:none"><div class="ro-l">Market cap trend, calendar <button class="infobtn" type="button" data-help="trTrendNow" aria-label="About: Trend now" aria-expanded="false">i</button></div><div class="ro-v" id="tr_v_trMc">&mdash;</div><div class="ro-sub" id="tr_s_trMc"></div></div>
+      <div class="ro" id="tr_t_trMb" style="display:none"><div class="ro-l">Market cap trend, blocktime <button class="infobtn" type="button" data-help="trTrendNow" aria-label="About: Trend now" aria-expanded="false">i</button></div><div class="ro-v" id="tr_v_trMb">&mdash;</div><div class="ro-sub" id="tr_s_trMb"></div></div>
+      <div class="ro" id="tr_t_trXc" style="display:none"><div class="ro-l">Price x coins, calendar <button class="infobtn" type="button" data-help="trTrendNow" aria-label="About: Trend now" aria-expanded="false">i</button></div><div class="ro-v" id="tr_v_trXc">&mdash;</div><div class="ro-sub" id="tr_s_trXc"></div></div>
+      <div class="ro" id="tr_t_trXb" style="display:none"><div class="ro-l">Price x coins, blocktime <button class="infobtn" type="button" data-help="trTrendNow" aria-label="About: Trend now" aria-expanded="false">i</button></div><div class="ro-v" id="tr_v_trXb">&mdash;</div><div class="ro-sub" id="tr_s_trXb"></div></div>
+      <div class="ro"><div class="ro-l"><span id="tr_mult_l">Multiple</span> <button class="infobtn" type="button" data-help="trMultiple" aria-label="About: Multiple" aria-expanded="false">i</button></div><div class="ro-v" id="tr_mult">&mdash;</div><div class="ro-sub" id="tr_mult_sub"></div></div>
+    </div>
   </section>
 
   <section class="card" id="chartCard">
     <div class="card-head">
-      <h2 data-rf="Refraction chart">Power law chart</h2>
+      <h2><span id="chartTitleMain" data-rf="Refraction chart">Power law chart</span><span id="chartTitleTr" style="display:none">Power trends chart</span></h2>
       <button class="explain-toggle" id="explainToggle" type="button" aria-expanded="false" aria-controls="explainPanel"><span class="explain-chev" id="explainChevron">&#9656;</span> What am I looking at?</button>
       <span class="hint" id="bandModeNote"></span>
     </div>
@@ -430,14 +467,32 @@ const PAGE_BODY: string = String.raw`</span>
       <p id="rfExplainStress">Stress (dotted rose): the 0.1% line lowered by the largest amount by which any past close fell under a 0.1% line fitted only on the data before it. The app re-fits that line every 30 days, starting after four years of history, and checks the closes of the following year against it; the worst miss sets how far the stress line sits below today's 0.1% line. Both lines are records of what has happened, not guarantees: they are recomputed at every refit, and daily closes can go lower.</p>
       <p>The oscillator below divides price by the fair value (1.0x = exactly on the 50% line), with the other visible lines as guide curves. Drag to move around the chart, hold Shift and drag to select a range to zoom into, scroll to zoom at the cursor, and double-click to reset the view.</p>
     </div>
+    <div class="chart-explain" id="explainPanelTr" style="display:none">
+      <p>Power trends, after Porkopolis Economics' power trend page; an independent re-implementation, refit from the app's own data at every update. Each trend is a straight line on a log-log chart, y = A &middot; x^B, found by an ordinary least-squares fit of ln y on ln x over every daily close.</p>
+      <p>Two clocks. Calendar: x = 1 + days since 3 January 2009 (the genesis day counts as day 1). Blocktime: x = 1 + h / 144, with h the block height at the end of that day - the network's own clock, 144 blocks being one day at the protocol's ten-minute target. Days after the last close add 144 blocks a day.</p>
+      <p>Price view: the daily close (green) with the price trend on each clock, calendar solid and blocktime dashed. Market cap view: the daily market cap - the close times the coins outstanding at that day's height, from the protocol's issuance schedule - with the market cap trend on each clock, and, lighter and dotted, the price trend on each clock multiplied by the coins outstanding (price x coins).</p>
+      <p>Fit statistics: First and Last value are the data, or the trend, on the first and last close. Multiple = the last close (or market cap) divided by the calendar trend that day. CAGR = (last / first)^(365.25 / days between) - 1. TTM = the change over the last 365 days (for the data: against the close 365 days earlier, or the nearest earlier one). Doubling = ln 2 / ln(1 + TTM), in years. Intercept A and slope B are the fit's; R&#178; = 1 - SSE / SST; Error is the root-mean-square in-sample error and Bias the mean error, both in natural-log units; Error rank orders the calendar and blocktime fits of the same series (1 = the smaller error). Each caption adds: the value doubles each time the time since the fit began grows by p%, with p = 2^(1/B) - 1.</p>
+      <p>Diebold-Mariano asks whether the calendar and blocktime fits of the same series have equal squared in-sample errors; a positive value on the calendar row means the calendar fit's errors are larger. Porkopolis Economics does not publish how he computes it. The Live value uses a standard form: the long-run variance of the loss difference from a Bartlett (Newey-West) kernel with the Andrews (1991) automatic bandwidth, and a two-sided p-value from the normal distribution. On the same kind of data this lands near his figures but not on them. His table also prints a second p-value in brackets whose method could not be identified, so Live shows no bracketed value.</p>
+      <p id="trExplainValues"></p>
+      <p>The trends describe past data: each line is fitted to the same history it is drawn over, and the projections only extend it. They are not forecasts or targets, and not financial advice.</p>
+    </div>
     <div class="chart-controls">
       <div class="ctl-group" id="modelCtl"><span class="ctl-label">Model</span>
         <div class="seg-group" role="group" aria-label="Model">
           <button class="seg seg-on" id="model_powerLaw" type="button" aria-pressed="true">Power law</button>
           <button class="seg" id="model_refraction" type="button" aria-pressed="false" disabled title="Loading the Refraction model&hellip;">Refraction</button>
+          <button class="seg" id="model_trends" type="button" aria-pressed="false" disabled title="Loading the power trends&hellip;">Trends</button>
         </div>
         <button class="infobtn" type="button" data-help="modelSwitch" aria-label="About: Model switch" aria-expanded="false">i</button>
         <span class="chip chip-warn rf-stale" id="rfStaleChip" role="status" style="display:none"></span>
+        <span class="chip chip-info tr-ready" id="trNotReadyChip" role="status" style="display:none"></span>
+      </div>
+      <div class="ctl-group" id="trQtyCtl" style="display:none"><span class="ctl-label">Quantity</span>
+        <div class="seg-group" role="group" aria-label="Quantity">
+          <button class="seg seg-on" id="trQty_price" type="button" aria-pressed="true">Price</button>
+          <button class="seg" id="trQty_marketCap" type="button" aria-pressed="false">Market cap</button>
+        </div>
+        <button class="infobtn" type="button" data-help="trQuantity" aria-label="About: Quantity" aria-expanded="false">i</button>
       </div>
       <div class="ctl-group" id="valuesCtl"><span class="ctl-label">Values</span>
         <div class="seg-group" role="group" aria-label="Values">
@@ -491,6 +546,15 @@ const PAGE_BODY: string = String.raw`</span>
         <button class="lg-band" type="button" id="lg_r999" data-rfline="r999" aria-pressed="true" aria-label="Toggle the 99.9% top line"><span class="lg-sw" style="background:#ff5c7a"></span>99.9% top</button>
         <button class="lg-band" type="button" id="lg_rlow" data-rfline="rlow" aria-pressed="true" aria-label="Toggle the record low line" style="display:none"><span class="lg-sw lg-sw-dash" style="color:#94a3b8"></span>Record low</button>
         <button class="lg-band" type="button" id="lg_rstress" data-rfline="rstress" aria-pressed="true" aria-label="Toggle the stress line" style="display:none"><span class="lg-sw lg-sw-dotted" style="color:#c48b9f"></span>Stress</button>
+      </span>
+      <span class="lg-set" id="trLegendMain" style="display:none">
+        <span class="lg"><span class="lg-sw" style="background:#42a04c"></span><span id="lgTrData">Price</span></span>
+        <button class="lg-band" type="button" id="lg_trPc" data-trline="trPc" aria-pressed="true" aria-label="Toggle the calendar price trend"><span class="lg-sw" style="background:#60a5fa"></span>Calendar trend</button>
+        <button class="lg-band" type="button" id="lg_trPb" data-trline="trPb" aria-pressed="true" aria-label="Toggle the blocktime price trend"><span class="lg-sw lg-sw-dash" style="color:#ff9f43"></span>Blocktime trend</button>
+        <button class="lg-band" type="button" id="lg_trMc" data-trline="trMc" aria-pressed="true" aria-label="Toggle the calendar market cap trend" style="display:none"><span class="lg-sw" style="background:#60a5fa"></span>Market cap trend, calendar</button>
+        <button class="lg-band" type="button" id="lg_trMb" data-trline="trMb" aria-pressed="true" aria-label="Toggle the blocktime market cap trend" style="display:none"><span class="lg-sw lg-sw-dash" style="color:#ff9f43"></span>Market cap trend, blocktime</button>
+        <button class="lg-band" type="button" id="lg_trXc" data-trline="trXc" aria-pressed="true" aria-label="Toggle price x coins on the calendar clock" style="display:none"><span class="lg-sw lg-sw-dotted" style="color:#bfdbfe"></span>Price x coins, calendar</button>
+        <button class="lg-band" type="button" id="lg_trXb" data-trline="trXb" aria-pressed="true" aria-label="Toggle price x coins on the blocktime clock" style="display:none"><span class="lg-sw lg-sw-dotted" style="color:#fed7aa"></span>Price x coins, blocktime</button>
       </span>
       <button class="lg-more" type="button" id="moreBandsToggle" aria-expanded="false" aria-controls="moreBandsRow">More bands <span class="lg-more-chev" id="moreBandsChev">&#9662;</span></button>
       <span class="lg-more-row" id="moreBandsRow" style="display:none">
@@ -549,6 +613,37 @@ const PAGE_BODY: string = String.raw`</span>
       </div>
       <div class="ytable-foot" id="pctTableFoot"></div>
     </div>
+  </section>
+
+  <section class="card" id="trStatsCard" style="display:none">
+    <div class="card-head">
+      <h2>Fit statistics</h2>
+      <button class="infobtn" type="button" data-help="trStats" aria-label="About: Fit statistics" aria-expanded="false">i</button>
+      <button class="btn tr-csv" id="trStatsCsvBtn" type="button" aria-label="Export the fit statistics as a CSV file">Export CSV</button>
+    </div>
+    <div class="tr-captions" id="trCaptions"></div>
+    <div class="tr-scroll">
+      <table class="trtable" id="trStatsTable">
+        <thead><tr id="trStatsHead"></tr></thead>
+        <tbody id="trStatsRows"></tbody>
+      </table>
+    </div>
+    <div class="ytable-foot" id="trStatsFoot"></div>
+  </section>
+
+  <section class="card" id="trProjCard" style="display:none">
+    <div class="card-head">
+      <h2>Trend projections</h2>
+      <button class="infobtn" type="button" data-help="trProj" aria-label="About: Trend projections" aria-expanded="false">i</button>
+      <button class="btn tr-csv" id="trProjCsvBtn" type="button" aria-label="Export the trend projections as a CSV file">Export CSV</button>
+    </div>
+    <div class="tr-scroll">
+      <table class="trtable" id="trProjTable">
+        <thead><tr id="trProjHead"></tr></thead>
+        <tbody id="trProjRows"></tbody>
+      </table>
+    </div>
+    <div class="ytable-foot" id="trProjFoot"></div>
   </section>
 
   <section class="card" id="milestonesCard">
@@ -688,6 +783,7 @@ const PAGE_BODY: string = String.raw`</span>
               <select id="cfg_model">
                 <option value="powerLaw">Power law</option>
                 <option value="refraction">Refraction (Plan C)</option>
+                <option value="trends">Trends (power trends)</option>
               </select>
               <div class="field-err" id="err_model"></div>
             </div>

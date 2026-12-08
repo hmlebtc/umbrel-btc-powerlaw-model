@@ -19,11 +19,12 @@
 // Marker: PLAPP_MAIN
 
 import { REFRACTION_JS } from './refractionClient.js';
+import { TRENDS_JS } from './trendsClient.js';
 
 export const APP_JS: string = String.raw`/* PLAPP_MAIN */
 "use strict";
 (function () {
-` + REFRACTION_JS + String.raw`
+` + REFRACTION_JS + TRENDS_JS + String.raw`
   var GENESIS = Date.UTC(2009, 0, 3);
   var DAY = 86400000;
 
@@ -269,6 +270,36 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   var rfPrefs = loadRfPrefs();
 
+  // Trends display prefs (v0.5.0): the quantity shown (price | market cap) and each
+  // trend line's visibility, under their own key like the Refraction prefs.
+  var TR_PREF_KEY = "bpl.trprefs.v1";
+  function defaultTrLines() {
+    var d = {};
+    for (var i = 0; i < TR.LINES.length; i++) d[TR.LINES[i].key] = TR.LINES[i].def;
+    return d;
+  }
+  function loadTrPrefs() {
+    var d = { q: "price", lines: defaultTrLines() };
+    try {
+      var raw = window.localStorage.getItem(TR_PREF_KEY);
+      if (raw) {
+        var p = JSON.parse(raw);
+        if (p && (p.q === "price" || p.q === "marketCap")) d.q = p.q;
+        if (p && p.lines && typeof p.lines === "object") {
+          for (var i = 0; i < TR.LINES.length; i++) {
+            var k = TR.LINES[i].key;
+            if (typeof p.lines[k] === "boolean") d.lines[k] = p.lines[k];
+          }
+        }
+      }
+    } catch (e) { /* ignore corrupt prefs */ }
+    return d;
+  }
+  function saveTrPrefs() {
+    try { window.localStorage.setItem(TR_PREF_KEY, JSON.stringify(trPrefs)); } catch (e) { /* quota / private mode */ }
+  }
+  var trPrefs = loadTrPrefs();
+
   // =========================================================================
   //  STATE
   // =========================================================================
@@ -285,6 +316,10 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   var appliedPlPub = false;
   var appliedPubRf = { on: false, pub: false };  // last layout the data-pubrf wording was applied for        // ... and for the published power law (its band controls are off)
   var appliedMode = null;          // the mode the page was last laid out for
+  // Power trends (v0.5.0): trLive from /api/model.trends, trPub from
+  // /api/model.published.trends (it needs the live block's anchor); both null when absent.
+  var trLive = null, trPub = null;
+  var appliedTr = null;            // whether the page was last laid out for Trends
   var rfMilestoneCache = null;     // { key, jan:{year:usd}, oneM, hundredK }
   var lastEvents = [];             // the activity list, read by rfFitFailed()
   var priceSeries = [];   // [[ 'YYYY-MM-DD', usd, flag ], ...] held for the year-end table
@@ -309,6 +344,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     });
     window.PLChart.setPrefs({ xMode: prefs.xMode, yMode: prefs.yMode, bandFill: prefs.bandFill, halvings: prefs.halvings, oscillator: prefs.oscillator, bands: prefs.bands });
     window.PLChart.setPrefs({ rfLines: rfPrefs.lines, rfBandFill: rfPrefs.bandFill });
+    window.PLChart.setPrefs({ trLines: trPrefs.lines });
     if (prefs.preset) window.PLChart.setPreset(prefs.preset);
     chartReady = true;
   }
@@ -342,7 +378,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     markActiveMode(); markActiveRange(); markToggles();
     show("oscWrap", prefs.oscillator);
     wireLegend(); wireMoreBands(); wireExplain();
-    wireRfLegend(); wireModelSwitch();
+    wireRfLegend(); wireModelSwitch(); wireTrControls();
   }
 
   // ---- band legend chips (v0.1.2) -----------------------------------------
@@ -427,11 +463,12 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   function applyExplain() {
     var open = !!prefs.explain;
     // (v0.2.0) one open/closed state, the panel of the active model
-    var rfm = rfActive();
-    show("explainPanel", open && !rfm);
+    var rfm = rfActive(), trm = trActive();
+    show("explainPanel", open && !rfm && !trm);
     show("explainPanelRf", open && rfm);
+    show("explainPanelTr", open && trm);
     var btn = $("explainToggle");
-    if (btn) btn.setAttribute("aria-controls", rfm ? "explainPanelRf" : "explainPanel");
+    if (btn) btn.setAttribute("aria-controls", rfm ? "explainPanelRf" : (trm ? "explainPanelTr" : "explainPanel"));
     if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
     setText("explainChevron", open ? "▾" : "▸");
   }
@@ -540,6 +577,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     // (v0.4.0) the Record low / Stress row belongs to Refraction + Live refit only:
     // every other layout hides it here, before any path can return early
     if (!rfLiveActive()) hideRfExtraReadouts();
+    if (trActive()) { renderReadoutsTr(s); return; }
     if (rfActive()) { renderReadoutsRf(s); return; }
     if (pubActive()) { renderReadoutsPub(s); return; }
     // (v0.3.0) Published asked for but the model (and so the published block) not
@@ -665,6 +703,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     lastModel = res.data;
     rfLive = RF.readFit(res.data && res.data.refraction);
     readPublished(res.data);
+    readTrends(res.data);
     markRfExtraLegend();
     renderModel(plModel());
     updateLegendAvailability(plModel());
@@ -683,6 +722,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
 
   function renderModel(m) {
     if (!m) return;
+    if (trActive()) { renderTrNotes(); return; }
     if (rfActive()) {
       renderRfNotes();
       renderMilestonesRf();
@@ -1701,11 +1741,361 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       (spotRow >= 0 ? " The green rule marks where today's price sits on the ladder." : ""));
   }
 
+  // =========================================================================
+  //  POWER TRENDS (v0.5.0) — the third model, after Porkopolis Economics' power
+  //  trend page (an independent re-implementation)
+  // =========================================================================
+  // The page is in Trends mode only when the user asked for it (settings.model) AND
+  // the active values carry a usable trends set AND block heights are loaded (the
+  // blocktime lines and the market cap need them). Underneath, the page keeps the
+  // power-law state (rfActive() is false), and applyTrLayout() hides every card and
+  // control of the other two modes; leaving Trends shows them again. Every number in
+  // the two tables comes from the server (/api/model.trends.tables, or
+  // published.trends.tables anchored on the same dates and heights); the chart and the
+  // "now" fallback evaluate the same A, B through the shared TR snippet.
+  function trTablesOk(tb) {
+    return !!(tb && Array.isArray(tb.statistics) && tb.statistics.length === 8 && tb.projections &&
+      Array.isArray(tb.projections.rows) && tb.projections.rows.length === 6 && Array.isArray(tb.projections.columns));
+  }
+  function readTrends(m) {
+    trLive = null; trPub = null;
+    var t = m && m.trends;
+    var params = t ? TR.readParams(t.fits) : null;
+    var set = params ? TR.makeSet(params, t.anchor) : null;
+    if (!set || !trTablesOk(t.tables)) return;
+    trLive = { set: set, tables: t.tables, anchor: t.anchor, priceSeries: t.priceSeries === "canonical" ? "canonical" : "coinmetrics", published: false };
+    var pt = m.published && m.published.trends;
+    var pp = pt ? TR.readParams(pt.lines) : null;
+    var ps = pp ? TR.makeSet(pp, t.anchor) : null;
+    if (ps && trTablesOk(pt.tables)) {
+      trPub = { set: ps, tables: pt.tables, anchor: t.anchor, published: true, source: String(pt.source || ""),
+                asOf: isoOrNull(pt.asOf), dataStart: isoOrNull(pt.dataStart), note: String(pt.note || "") };
+    }
+  }
+  function wantTr() { return !!(settingsCache && settingsCache.model === "trends"); }
+  function curTr() { return pubActive() ? trPub : trLive; }
+  function trReady() { return !!(curTr() && hmap); }
+  function trActive() {
+    try { return wantTr() && trReady(); } catch (e) { return false; }
+  }
+  // True when the activity log shows the trends fit failing in the job that produced
+  // the current fit (same window as rfFitFailed).
+  function trFitFailed() {
+    var fitAt = lastModel ? Date.parse(lastModel.fittedAt) : NaN;
+    if (!isNum(fitAt)) return false;
+    for (var i = 0; i < lastEvents.length; i++) {
+      var ev = lastEvents[i] || {}, msg = String(ev.msg || ""), at = Date.parse(ev.at);
+      if (msg.indexOf("trends fit failed") !== 0) continue;
+      if (isNum(at) && at <= fitAt + 5000 && at >= fitAt - 15 * 60000) return true;
+    }
+    return false;
+  }
+  // Why the Trends pill is disabled ("" when it is available).
+  function trUnavailableReason() {
+    if (trReady()) return "";
+    if (!lastModel || !heightsLoaded) return "Loading the power trends…";
+    if (!trLive) {
+      if (trFitFailed()) return "Not available: the latest model update could not fit the power trends (see Activity). They are tried again at every update.";
+      return "Not available yet: the power trends appear after the next model update (" + (jobActive ? "running now" : "due next, or press Update model") +
+        "); the current model was fitted without them.";
+    }
+    if (pubActive() && !trPub) return "Published power trends are not available from this server; switch Values to Live refit.";
+    if (heightsError) return "Block heights could not be loaded (" + heightsError + "); retrying.";
+    return "Not available yet: block heights have not been downloaded.";
+  }
+
+  // ---- formatting (his style: two decimals of K / M / B / T, one-decimal percentages)
+  function fmtTrUsd(v) {
+    if (!isNum(v)) return "—";
+    var a = Math.abs(v), d = 1, u = "";
+    if (a >= 1e12) { d = 1e12; u = "T"; } else if (a >= 1e9) { d = 1e9; u = "B"; } else if (a >= 1e6) { d = 1e6; u = "M"; } else if (a >= 1e3) { d = 1e3; u = "K"; }
+    if (u) return "$" + (v / d).toFixed(2) + u;
+    if (a >= 1) return "$" + v.toFixed(2);
+    return "$" + String(Number(v.toPrecision(2)));
+  }
+  function fmtTrPct(v) { return isNum(v) ? (v * 100).toFixed(1) + "%" : "—"; }
+  function fmtSci(v) { return isNum(v) ? v.toExponential(2) : "—"; }
+  function fmtFix(v, n) { return isNum(v) ? Number(v).toFixed(n) : "—"; }
+  function fmtSigned(v, n) { return isNum(v) ? (v >= 0 ? "+" : "") + Number(v).toFixed(n) : "—"; }
+  function trLineOf(trend) { return TR.BY_TREND[trend] || null; }
+  function trWhen(c) { return c && c.asOf ? fmtAsOf(c.asOf) : ""; }
+
+  // ---- "now": /api/status.trends (or .published.trends), else evaluated here ----
+  function trNow() {
+    var c = curTr();
+    if (!c) return null;
+    var st = lastStatus && (c.published ? (lastStatus.published && lastStatus.published.trends) : lastStatus.trends);
+    if (st && st.values && st.data && st.data.date === c.set.lastDate && st.multiples) return st;
+    var today = utcDay(Date.now());
+    var h = c.set.lastH + 144 * Math.max(0, Math.round((today - c.set.lastMs) / DAY));
+    var vals = {};
+    for (var i = 0; i < TR.LINES.length; i++) vals[TR.LINES[i].trend] = numOrNull(TR.valueAt(c.set, TR.LINES[i].trend, today, h));
+    var last = c.anchor.last, coins = TR.coinsAt(last.h), mcap = last.usd * coins;
+    var pc = TR.valueAt(c.set, "priceCalendar", c.set.lastMs, last.h), mc = TR.valueAt(c.set, "marketCapCalendar", c.set.lastMs, last.h);
+    return {
+      date: isoDay(today), heightNow: h, values: vals,
+      data: { date: last.date, height: last.h, close: last.usd, coins: coins, marketCap: mcap },
+      multiples: { price: pc > 0 ? last.usd / pc : null, marketCap: mc > 0 ? mcap / mc : null }
+    };
+  }
+  function trLineOn(L) { return L.q === trPrefs.q && trPrefs.lines[L.key] === true; }
+  function renderReadoutsTr() {
+    var n = trNow(), c = curTr();
+    if (!n || !c) return;
+    setText("tr_close", fmtTrUsd(n.data.close));
+    setText("tr_close_sub", n.data.date + " · " + (c.published ? "the app's data" : seriesName(c.priceSeries)));
+    setText("tr_mcap", fmtTrUsd(n.data.marketCap));
+    setText("tr_mcap_sub", fmtInt(Math.round(n.data.coins)) + " coins at block " + fmtInt(Math.round(n.data.height)));
+    for (var i = 0; i < TR.LINES.length; i++) {
+      var L = TR.LINES[i], on = trLineOn(L);
+      show("tr_t_" + L.key, on);
+      if (!on) continue;
+      setText("tr_v_" + L.key, fmtTrUsd(n.values[L.trend]));
+      setText("tr_s_" + L.key, "on " + n.date + (TR.usesHeight(L.trend) ? " · block " + fmtInt(Math.round(n.heightNow)) + " (projected)" : "") +
+        (c.published ? " · published" : ""));
+    }
+    var mc = trPrefs.q === "marketCap";
+    setText("tr_mult_l", mc ? "Market cap multiple" : "Price multiple");
+    setText("tr_mult", isNum(mc ? n.multiples.marketCap : n.multiples.price) ? fmtFix(mc ? n.multiples.marketCap : n.multiples.price, 2) + "x" : "—");
+    setText("tr_mult_sub", (mc ? "market cap" : "close") + " / calendar trend on " + n.data.date);
+  }
+  // Corner note and the explainer's data paragraph.
+  function renderTrNotes() {
+    var c = curTr();
+    if (!c) return;
+    var last = c.anchor.last, first = c.anchor.first;
+    var hisStart = trPub && trPub.dataStart ? fmtAsOf(trPub.dataStart) : "";
+    if (c.published) {
+      setText("bandModeNote", "Power trends · published (" + c.source + (c.asOf ? ", " + fmtAsOf(c.asOf) : "") + ") · lines back-solved from his table");
+      setText("trExplainValues", "Published values: " + c.source + "'s numbers as printed" + (c.asOf ? " on " + fmtAsOf(c.asOf) : "") +
+        ". A, B, R², error and the Diebold-Mariano figures are shown as he prints them; bias is not published. The lines, values and projections use constants back-solved to reproduce his printed table, evaluated on the app's own dates and block heights (the last close here is " +
+        last.date + "). " + (c.note ? "Source note: " + c.note : ""));
+    } else {
+      setText("bandModeNote", "Power trends · " + seriesName(c.priceSeries) + " · fit through " + last.date);
+      setText("trExplainValues", "Live refit: the four fits are recomputed at every update from the " + seriesName(c.priceSeries) + ", " +
+        fmtInt(c.anchor.count) + " daily closes from " + fmtAsOf(first.date) + " to " + fmtAsOf(last.date) + ". " +
+        (hisStart ? "Porkopolis Economics' price history starts on " + hisStart + ", earlier than this series, " : "Porkopolis Economics' price history starts earlier than this series, ") +
+        "which is one reason the Live numbers land near his but not on them.");
+    }
+  }
+
+  // ---- the two tables -------------------------------------------------------
+  // Statistics: one row per series, every column of his table (wide: it scrolls
+  // inside its card with the first column sticky). Published mode marks the columns
+  // that carry his printed figures and writes "not published" where he prints none.
+  var TR_STAT_COLS = [
+    { h: "Series" }, { h: "Fit from" }, { h: "Fit end" }, { h: "First date" }, { h: "First value" }, { h: "Last date" },
+    { h: "Last value" }, { h: "Multiple", s: "data / calendar" }, { h: "CAGR" }, { h: "TTM" }, { h: "Doubling", s: "years" },
+    { h: "Intercept A", p: true }, { h: "Slope B", p: true }, { h: "R²", p: true }, { h: "Error", s: "RMSE, ln", p: true },
+    { h: "Bias", s: "ln" }, { h: "Error rank", p: true }, { h: "Diebold-Mariano", p: true }
+  ];
+  function trDmText(dm, pub) {
+    if (!dm || !isNum(dm.statistic)) return null;
+    return fmtSigned(dm.statistic, 3) + " vs " + dm.vs + " (p " + fmtFix(dm.pValue, 3) + (pub && isNum(dm.bracketPValue) ? " [" + fmtFix(dm.bracketPValue, 3) + "]" : "") + ")";
+  }
+  function trStatCells(r, pub) {
+    var NP = '<td class="tr-np">not published</td>', NA = "<td>—</td>";
+    var td = function (v) { return "<td>" + esc(v) + "</td>"; };
+    var trend = r.kind !== "data", coins = r.kind === "trendCoins";
+    var out = td(r.fitFrom || "—") + td(r.fitEnd || "—") + td(r.firstDate) + td(fmtTrUsd(r.firstValue)) + td(r.lastDate) + td(fmtTrUsd(r.lastValue)) +
+      (isNum(r.multiple) ? td(fmtFix(r.multiple, 2)) : NA) + td(fmtTrPct(r.cagr)) + td(fmtTrPct(r.ttm)) +
+      (isNum(r.doublingYears) ? td(fmtFix(r.doublingYears, 2)) : NA);
+    if (!trend) return out + NA + NA + NA + NA + NA + NA + NA;
+    out += td(fmtSci(r.intercept)) + td(fmtFix(r.slope, 2)) + td(fmtFix(r.r2, 4));
+    if (coins) return out + '<td title="not applicable: the price trend times the coins outstanding">—</td>' + NA + NA + NA;
+    out += td(fmtFix(r.rmse, 3));
+    out += pub ? NP : td(isNum(r.bias) ? r.bias.toExponential(1) : "—");
+    out += r.errorRank ? td(r.errorRank + " of 2") : NA;
+    var dm = trDmText(r.dm, pub);
+    out += dm ? td(dm) : '<td title="not computable on this sample">—</td>';
+    return out;
+  }
+  function trCaption(r) {
+    var name = String(r.label).replace(", ", " - ");
+    var coins = r.kind === "trendCoins";
+    return "<div><b>" + esc(name) + "</b>: y = A x^B" + (coins ? " x coins" : "") + "; A = " + esc(fmtSci(r.intercept)) + ", B = " + esc(fmtFix(r.slope, 2)) +
+      ", R² = " + esc(fmtFix(r.r2, 4)) + (coins ? " (its price fit's)" : "") +
+      (isNum(r.doublingTimeGrowth) ? "; the value doubles each time the time since the fit began grows by " + esc((r.doublingTimeGrowth * 100).toFixed(1)) + "%" : "") + "</div>";
+  }
+  function trColorDot(key) {
+    var L = trLineOf(key);
+    return L ? '<span class="tr-sw" style="background:' + L.color + '"></span>' : '<span class="tr-sw" style="background:#42a04c"></span>';
+  }
+  function renderTrTables() {
+    var on = trActive(), c = on ? curTr() : null;
+    if (!c) return;
+    var pub = !!c.published, when = trWhen(c);
+    var head = "";
+    for (var i = 0; i < TR_STAT_COLS.length; i++) {
+      var col = TR_STAT_COLS[i];
+      var sub = pub && col.p ? "as printed " + when : (col.s || "");
+      head += '<th scope="col">' + esc(col.h) + (sub ? '<span class="th-sub">' + esc(sub) + "</span>" : "") + "</th>";
+    }
+    setHtml("trStatsHead", head);
+    var rows = "", caps = "", st = c.tables.statistics;
+    for (var j = 0; j < st.length; j++) {
+      var r = st[j];
+      var cls = r.kind === "data" ? "tr-data" : (r.kind === "trendCoins" ? "tr-coins" : "");
+      rows += '<tr class="' + cls + '"><th scope="row">' + trColorDot(r.kind === "data" ? null : r.key) + esc(r.label) + "</th>" + trStatCells(r, pub) + "</tr>";
+      if (r.kind !== "data") caps += trCaption(r);
+    }
+    setHtml("trStatsRows", rows);
+    setHtml("trCaptions", caps);
+    setText("trStatsFoot", pub ?
+      "Published: intercept, slope, R², error, error rank and Diebold-Mariano as " + c.source + " printed them" + (when ? " on " + when : "") +
+        " (the bracketed p-value is his second one, method not identified); values, CAGR, TTM and doubling from the back-solved lines on the app's dates and heights. Not financial advice." :
+      "Live refit on " + fmtInt(c.anchor.count) + " daily closes, " + c.anchor.first.date + " to " + c.anchor.last.date +
+        ". Error and bias in natural-log units, in sample. Diebold-Mariano: a standard form (Bartlett kernel, Andrews bandwidth, normal p-value), not his unpublished method. Not financial advice.");
+    var P = c.tables.projections, ph = '<th scope="col">Trend</th>';
+    for (var k = 0; k < P.columns.length; k++) {
+      var pc = P.columns[k];
+      var lbl = isNum(pc.years) ? "In " + pc.years + " year" + (pc.years === 1 ? "" : "s") : fmtAsOf(pc.date);
+      ph += '<th scope="col">' + esc(lbl) + '<span class="th-sub">' + esc(pc.date) + '</span><span class="th-sub">block ' + esc(fmtInt(Math.round(pc.h))) + "</span></th>";
+    }
+    setHtml("trProjHead", ph);
+    var pr = "";
+    for (var q = 0; q < P.rows.length; q++) {
+      var row = P.rows[q];
+      pr += '<tr class="' + (row.key.indexOf("Coins") >= 0 ? "tr-coins" : "") + '"><th scope="row">' + trColorDot(row.key) + esc(row.label) + "</th>";
+      for (var v = 0; v < row.values.length; v++) pr += "<td>" + esc(fmtTrUsd(row.values[v])) + "</td>";
+      pr += "</tr>";
+    }
+    setHtml("trProjRows", pr);
+    setText("trProjFoot", "From the last close on " + P.from + ". Each 'In N years' is the same day N years later (29 February falls back to 28 February); block heights after the last close add 144 a day. " +
+      (pub ? "Published lines: " + c.source + "'s trends with back-solved constants. " : "") + "The lines are extended, not forecast. Not financial advice.");
+  }
+
+  // ---- CSV exports (full precision; BOM + CRLF like the year-end export) ----
+  function csvNum(v) { return isNum(v) ? String(v) : ""; }
+  function csvText(t) { var s = String(t == null ? "" : t); return /[",\r\n]/.test(s) ? '"' + s.split('"').join('""') + '"' : s; }
+  // Pure: the statistics CSV for a trends context { tables, published, set }.
+  function buildTrStatsCsv(c) {
+    var pub = !!(c && c.published);
+    var head = ["Series", "Fit from", "Fit end", "First date", "First value", "Last date", "Last value", "Multiple", "CAGR", "TTM",
+      "Doubling years", "Intercept A", "Slope B", "R2", "Error RMSE ln", "Bias ln", "Error rank", "Diebold-Mariano", "DM versus", "DM p-value"];
+    if (pub) head.push("DM bracketed p-value", "Line A (back-solved)", "Line B (back-solved)");
+    var lines = [head.join(",")], st = c.tables.statistics;
+    for (var i = 0; i < st.length; i++) {
+      var r = st[i], dm = r.dm || {};
+      var row = [csvText(r.label), r.fitFrom || "", r.fitEnd || "", r.firstDate, csvNum(r.firstValue), r.lastDate, csvNum(r.lastValue),
+        csvNum(r.multiple), csvNum(r.cagr), csvNum(r.ttm), csvNum(r.doublingYears), csvNum(r.intercept), csvNum(r.slope), csvNum(r.r2),
+        csvNum(r.rmse), csvNum(r.bias), r.errorRank ? String(r.errorRank) : "", csvNum(dm.statistic), dm.vs || "", csvNum(dm.pValue)];
+      if (pub) {
+        var fk = r.key === "priceCoinsCalendar" ? "priceCalendar" : (r.key === "priceCoinsBlocktime" ? "priceBlocktime" : r.key);
+        var lp = r.kind === "data" ? null : c.set.params[fk];
+        row.push(csvNum(dm.bracketPValue), lp ? csvNum(lp.A) : "", lp ? csvNum(lp.B) : "");
+      }
+      lines.push(row.join(","));
+    }
+    return "﻿" + lines.join("\r\n");
+  }
+  // Pure: the projections CSV (one row of projected heights, then the six trends).
+  function buildTrProjCsv(c) {
+    var P = c.tables.projections, head = ["Trend"], hrow = ["Block height (projected)"], i, j;
+    for (i = 0; i < P.columns.length; i++) {
+      head.push(isNum(P.columns[i].years) ? "In " + P.columns[i].years + " year" + (P.columns[i].years === 1 ? "" : "s") + " (" + P.columns[i].date + ")" : P.columns[i].date);
+      hrow.push(csvNum(P.columns[i].h));
+    }
+    var lines = [head.join(","), hrow.join(",")];
+    for (j = 0; j < P.rows.length; j++) {
+      var row = [csvText(P.rows[j].label)];
+      for (i = 0; i < P.rows[j].values.length; i++) row.push(csvNum(P.rows[j].values[i]));
+      lines.push(row.join(","));
+    }
+    return "﻿" + lines.join("\r\n");
+  }
+  // btc-trends-statistics_<fit date>.csv, or ..._published[_<asOf>].csv
+  function trCsvName(kind, m, pub) {
+    var stem = "btc-trends-" + kind + "_";
+    if (pub) return stem + "published" + (pub.asOf ? "_" + pub.asOf : "") + ".csv";
+    return stem + fittedDate(m) + ".csv";
+  }
+  function trExport(kind) {
+    var c = trActive() ? curTr() : null;
+    if (!c) { toast("No power trends yet — nothing to export", "info"); return; }
+    var csv = kind === "statistics" ? buildTrStatsCsv(c) : buildTrProjCsv(c);
+    downloadCsv(csv, trCsvName(kind, lastModel, c.published ? { asOf: c.asOf } : null));
+  }
+
+  // ---- controls: quantity, legend chips, export buttons ----------------------
+  function wireTrControls() {
+    var qs = ["price", "marketCap"];
+    for (var i = 0; i < qs.length; i++) {
+      (function (q) {
+        var el = $("trQty_" + q);
+        if (el) el.addEventListener("click", function () {
+          if (trPrefs.q === q) return;
+          trPrefs.q = q; saveTrPrefs();
+          applyMode();
+        });
+      })(qs[i]);
+    }
+    for (var j = 0; j < TR.LINES.length; j++) {
+      (function (key) {
+        var el = $("lg_" + key);
+        if (!el) return;
+        el.addEventListener("click", function () {
+          trPrefs.lines[key] = !trPrefs.lines[key];
+          saveTrPrefs();
+          var patch = { trLines: {} };
+          patch.trLines[key] = trPrefs.lines[key];
+          if (window.PLChart) window.PLChart.setPrefs(patch);
+          markTrControls();
+          if (trActive() && lastStatus) renderReadouts(lastStatus);
+        });
+      })(TR.LINES[j].key);
+    }
+    var sb = $("trStatsCsvBtn"), pb = $("trProjCsvBtn");
+    if (sb) sb.addEventListener("click", function () { trExport("statistics"); });
+    if (pb) pb.addEventListener("click", function () { trExport("projections"); });
+    markTrControls();
+  }
+  function markTrControls() {
+    setSeg("trQty", ["price", "marketCap"], trPrefs.q);
+    var a = $("trQty_price"), b = $("trQty_marketCap");
+    if (a) a.setAttribute("aria-pressed", trPrefs.q === "price" ? "true" : "false");
+    if (b) b.setAttribute("aria-pressed", trPrefs.q === "marketCap" ? "true" : "false");
+    setText("lgTrData", trPrefs.q === "marketCap" ? "Market cap" : "Price");
+    for (var i = 0; i < TR.LINES.length; i++) {
+      var L = TR.LINES[i], el = $("lg_" + L.key);
+      show("lg_" + L.key, L.q === trPrefs.q);
+      if (el) el.setAttribute("aria-pressed", trPrefs.lines[L.key] === true ? "true" : "false");
+    }
+  }
+  // THE one place the mode-specific parts of the page are shown or hidden (v0.5.0):
+  // the Trends-only elements with Trends, everything the other two modes own without
+  // it. Called by applyMode() on every pass, so no switch path can leave one behind.
+  var TR_ONLY = ["trQtyCtl", "trLegendMain", "trReadouts", "trStatsCard", "trProjCard", "chartTitleTr"];
+  var NOT_TR = ["roMain", "tgBands", "tgOsc", "moreBandsToggle", "milestonesCard", "yearTableCard", "chartTitleMain"];
+  function applyTrLayout(tr, rf) {
+    var i;
+    for (i = 0; i < TR_ONLY.length; i++) show(TR_ONLY[i], tr);
+    for (i = 0; i < NOT_TR.length; i++) show(NOT_TR[i], !tr);
+    show("oscWrap", !tr && !!prefs.oscillator);
+    show("moreBandsRow", !tr && !!prefs.moreBands);
+    show("plLegendMain", !tr && !rf); show("rfLegendMain", !tr && rf);
+    show("plLegendMore", !rf); show("rfLegendMore", rf);
+    if (tr) {
+      hideRfExtraReadouts();
+      show("pctTableCard", false);
+      show("pubBandsNote", false);
+      show("rfStaleChip", false);
+    }
+    var reason = (wantTr() && !tr && lastModel) ? trUnavailableReason() : "";
+    var chip = $("trNotReadyChip");
+    if (chip) {
+      chip.style.display = reason ? "" : "none";
+      chip.textContent = reason ? "Trends: " + (trLive ? "not available here" : "available after the next refit") : "";
+      chip.title = reason;
+    }
+  }
+
   // ---- the switches (spec 6.1; v0.3.0 adds Values on the same mechanism) ----
   function wireModelSwitch() {
-    var pl = $("model_powerLaw"), rfb = $("model_refraction");
+    var pl = $("model_powerLaw"), rfb = $("model_refraction"), trb = $("model_trends");
     if (pl) pl.addEventListener("click", function () { setSwitch(SW_MODEL, "powerLaw"); });
     if (rfb) rfb.addEventListener("click", function () { if (!rfb.disabled) setSwitch(SW_MODEL, "refraction"); });
+    if (trb) trb.addEventListener("click", function () { if (!trb.disabled) setSwitch(SW_MODEL, "trends"); });
     var lv = $("values_live"), pb = $("values_published");
     if (lv) lv.addEventListener("click", function () { setSwitch(SW_VALUES, "live"); });
     if (pb) pb.addEventListener("click", function () { if (!pb.disabled) setSwitch(SW_VALUES, "published"); });
@@ -1774,19 +2164,29 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   function markModelSwitch() {
     var on = rfActive(), reason = rfUnavailableReason();
-    var pl = $("model_powerLaw"), rfb = $("model_refraction");
-    if (pl) { pl.className = "seg" + (on ? "" : " seg-on"); pl.setAttribute("aria-pressed", on ? "false" : "true"); }
+    var tr = trActive(), trReason = trUnavailableReason();
+    var pl = $("model_powerLaw"), rfb = $("model_refraction"), trb = $("model_trends");
+    var plOn = !on && !tr;
+    if (pl) { pl.className = "seg" + (plOn ? " seg-on" : ""); pl.setAttribute("aria-pressed", plOn ? "true" : "false"); }
     if (rfb) {
       rfb.className = "seg" + (on ? " seg-on" : "");
       rfb.setAttribute("aria-pressed", on ? "true" : "false");
       rfb.disabled = !!reason;
       if (reason) rfb.title = reason; else rfb.removeAttribute("title");
     }
+    if (trb) {
+      trb.className = "seg" + (tr ? " seg-on" : "");
+      trb.setAttribute("aria-pressed", tr ? "true" : "false");
+      trb.disabled = !!trReason;
+      if (trReason) trb.title = trReason; else trb.removeAttribute("title");
+    }
   }
   function reflectModelNote() {
     var e = $("err_model");
     if (e) e.textContent = (val("cfg_model") === "refraction" && !rfReady() && lastModel && heightsLoaded) ?
-      "Refraction is not available yet - the page shows the power law until it is." : "";
+      "Refraction is not available yet - the page shows the power law until it is." :
+      ((val("cfg_model") === "trends" && !trReady() && lastModel && heightsLoaded) ?
+        "Trends are not available yet - the page shows the power law until they are." : "");
     var f = $("err_fitSource");
     if (f) f.textContent = (val("cfg_fitSource") === "published" && !pubReady() && lastModel) ?
       "Published values are not available from this server - the page shows the live refit." : "";
@@ -1833,7 +2233,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   function maybeRetryHeights(s) {
     if (heightsLoading || !heightsLoaded) return;
-    var hasRf = !!(s && (s.refraction || (lastModel && lastModel.refraction) || pubActive()));
+    var hasRf = !!(s && (s.refraction || (lastModel && lastModel.refraction) || pubActive() || s.trends || (lastModel && lastModel.trends)));
     if (!hasRf) return;
     var now = Date.now();
     if (!hmap) {
@@ -1930,20 +2330,27 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // Lay the page out for the active model. Cheap and idempotent: called whenever
   // an input to the decision changes (settings, model, heights, the pill, status).
   function applyMode() {
-    var on = false, pub = false;
+    var on = false, pub = false, tr = false;
     try { on = rfActive(); } catch (e) { on = false; }
     try { pub = pubActive(); } catch (e2) { pub = false; }
+    tr = trActive();
     markModelSwitch();
     markValuesSwitch();
     reflectModelNote();
+    // (v0.5.0) every mode-specific part of the page, shown or hidden in one place
+    applyTrLayout(tr, on);
+    if (tr !== appliedTr) {
+      appliedTr = tr;
+      applyExplain();
+      if (infoOpenBtn) closeInfo();
+      if (window.PLChart && window.PLChart.resize) window.PLChart.resize();
+    }
     // (v0.3.0) published strings come off BEFORE the Refraction wording swaps, so
     // neither swap ever remembers the other's text as its original
     if (on !== appliedMode || pub !== appliedPub) restorePubTexts();
     if (on !== appliedMode) {
       appliedMode = on;
       swapModeText(on);
-      show("plLegendMain", !on); show("rfLegendMain", on);
-      show("plLegendMore", !on); show("rfLegendMore", on);
       applyExplain();
       if (infoOpenBtn) closeInfo();
     }
@@ -1960,18 +2367,22 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if ((on !== appliedPubRf.on || pub !== appliedPubRf.pub) && on && pub) applyPubRfText();
     appliedPubRf = { on: on, pub: pub };
     // the published power law has no bands: their controls are disabled with the reason
-    var plPub = pub && !on;
+    // (not in Trends, where they are hidden instead)
+    var plPub = pub && !on && !tr;
     if (plPub !== appliedPlPub) { appliedPlPub = plPub; markPubControls(plPub); }
     markToggles();
     markRfExtraLegend();
     if (!(on && !pub)) hideRfExtraReadouts();
     if (window.PLChart && window.PLChart.setNow) window.PLChart.setNow(on ? rfNowRef() : null);
-    if (window.PLChart && window.PLChart.setMode) window.PLChart.setMode(on ? "refraction" : "powerLaw");
+    if (window.PLChart && window.PLChart.setTrends) window.PLChart.setTrends(tr ? { set: curTr().set, q: trPrefs.q } : null);
+    if (window.PLChart && window.PLChart.setMode) window.PLChart.setMode(on ? "refraction" : (tr ? "trends" : "powerLaw"));
+    markTrControls();
     renderRfNotes();
     if (lastModel) renderModel(lastModel);
     if (lastStatus) renderReadouts(lastStatus);
     renderPctTable();
     renderYearTable();
+    renderTrTables();
   }
 
   function renderYearTable() {
@@ -2135,6 +2546,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       // a refit never moves: say so instead of quoting live numbers
       userRefitPending = false;
       toast("Model updated (live refit) — the page shows published values, which do not change", "ok");
+    } else if (userRefitPending && okM && lastModel && trActive()) {
+      userRefitPending = false;
+      toast("Model updated — calendar B=" + fmtN4(trLive.set.params.priceCalendar.B) + ", blocktime B=" + fmtN4(trLive.set.params.priceBlocktime.B), "ok");
     } else if (userRefitPending && okM && lastModel && rfActive()) {
       userRefitPending = false;
       toast("Model updated — b1=" + (rfBefore ? fmtN4(rfBefore.b1) + "→" : "") + fmtN4(rfLive.b1) +
@@ -2162,7 +2576,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   }
   function renderEvents(list) {
     lastEvents = list || [];
-    if (!rfReady()) markModelSwitch();
+    if (!rfReady() || !trReady()) markModelSwitch();
     var box = $("eventsList"), empty = $("eventsEmpty");
     if (!box) return;
     if (!list.length) { box.innerHTML = ""; if (empty) empty.style.display = "block"; return; }
@@ -2202,7 +2616,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (running) { jobEta = { base: cur.etaSeconds, at: Date.now() }; }
     if (running !== jobActive) {
       jobActive = running;
-      if (!rfReady()) markModelSwitch();
+      if (!rfReady() || !trReady()) markModelSwitch();
       setJobRate(running ? 1000 : 5000);
       if (!running) onJobFinished(last || cur);
     }
@@ -2339,8 +2753,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     setV("cfg_spotPollMinutes", c.spotPollMinutes != null ? c.spotPollMinutes : 5);
     setV("cfg_projectionEndYear", c.projectionEndYear != null ? c.projectionEndYear : 2045);
     setV("cfg_bandMode", c.bandMode || "pointInTime");
-    setV("cfg_model", c.model === "refraction" ? "refraction" : "powerLaw");
-    SW_MODEL.form = c.model === "refraction" ? "refraction" : "powerLaw";
+    var mv = (c.model === "refraction" || c.model === "trends") ? c.model : "powerLaw";
+    setV("cfg_model", mv);
+    SW_MODEL.form = mv;
     setV("cfg_fitSource", c.fitSource === "published" ? "published" : "live");
     SW_VALUES.form = c.fitSource === "published" ? "published" : "live";
     setV("cfg_sourceMode", c.sourceMode || "auto");
@@ -2382,7 +2797,7 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     if (!(s.spotPollMinutes >= 1 && s.spotPollMinutes <= 60)) e.spotPollMinutes = "1–60 minutes";
     if (!(s.projectionEndYear >= 2030 && s.projectionEndYear <= 2055)) e.projectionEndYear = "2030–2055";
     if (s.bandMode !== "pointInTime" && s.bandMode !== "fullSample" && s.bandMode !== "quantileRegression") e.bandMode = "invalid band mode";
-    if (s.model !== undefined && s.model !== "powerLaw" && s.model !== "refraction") e.model = "invalid model";
+    if (s.model !== undefined && s.model !== "powerLaw" && s.model !== "refraction" && s.model !== "trends") e.model = "invalid model";
     if (s.fitSource !== undefined && s.fitSource !== "live" && s.fitSource !== "published") e.fitSource = "invalid values source";
     if (s.sourceMode !== "auto" && s.sourceMode !== "manual") e.sourceMode = "invalid source mode";
     if (s.sourceMode === "manual") {
@@ -2547,10 +2962,35 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
   // Refraction wording of every popover. helpBody() picks the active model's copy;
   // keys without a Refraction entry are model-neutral and read the same in both.
   HELP.modelSwitch = [
-    "Switches the whole page between two models of Bitcoin's long-run price: the power law (price against calendar days since genesis) and Plan C's Refraction model (price against block height, with lines that narrow over time). The chart, readouts, tables, milestones, CSV and help all follow the switch.",
-    "The choice is saved in the app's settings, so it follows you to every device. Switching never refits anything: both models are fitted at every update."
+    "Switches the whole page between three views of Bitcoin's long-run price: the power law (price against calendar days since genesis), Plan C's Refraction model (price against block height, with lines that narrow over time) and Trends (six power trends of price and market cap on a calendar clock and a block-height clock, after Porkopolis Economics' power trend page). The chart, readouts, tables, CSV and help all follow the switch.",
+    "The choice is saved in the app's settings, so it follows you to every device. Switching never refits anything: all three are fitted at every update."
   ];
-  HELP.model = "Which model the dashboard shows: the power law, or Plan C's Refraction model. The same switch sits above the chart. Both models are fitted at every update, so changing this never starts a refit.";
+  HELP.model = "Which model the dashboard shows: the power law, Plan C's Refraction model, or the power trends. The same switch sits above the chart. All three are fitted at every update, so changing this never starts a refit.";
+  // (v0.5.0) Trends mode
+  HELP.trQuantity = "Price shows the daily close with the price trend on each clock. Market cap shows the daily market cap (the close times the coins outstanding at that day's block height) with the market cap trend on each clock, and the price trend on each clock times the coins outstanding (price x coins). The choice is remembered on this device; it changes nothing else.";
+  HELP.trClose = "The last daily close the trends were fitted on, and its date. Trends are fitted on completed daily closes (Coin Metrics, the series the Refraction model uses), so today's live price is not part of them.";
+  HELP.trMcap = "The last close times the coins outstanding at that day's block height, counted from the protocol's issuance schedule: 50 BTC per block for the first 210,000 blocks, halving every 210,000 blocks after that, the genesis block included.";
+  HELP.trTrendNow = "The trend's value today. The calendar clock is 1 + days since 3 January 2009; the blocktime clock is 1 + block height / 144, with today's height projected from the last close at 144 blocks a day. A description of the past extended to today, not a fair-value promise.";
+  HELP.trMultiple = "The last close (or market cap) divided by the calendar trend of the same series on that day: 1.00x is on the trend, 0.50x half of it. It uses the calendar trend, as Porkopolis Economics' table does.";
+  HELP.trStats = [
+    "One row per series. The data rows (price, market cap) are the app's own daily closes in both Live and Published values; the trend rows are each fitted line evaluated on the same dates.",
+    "Multiple = last value / calendar trend that day (data rows only). CAGR = (last / first)^(365.25 / days between) - 1. TTM = the change over the last 365 days (data: against the close 365 days earlier, or the nearest earlier one). Doubling = ln 2 / ln(1 + TTM), in years.",
+    "Intercept A and slope B are the fit's (y = A x^B, ordinary least squares of ln y on ln x). R² = 1 - SSE / SST. Error = root-mean-square in-sample error and Bias = mean error, both in natural-log units. Error rank orders the calendar and blocktime fits of the same series (1 = smaller error). The price x coins rows carry their price fit's A, B and R², and have no error, rank or test of their own.",
+    "Diebold-Mariano compares the calendar and blocktime fits' squared in-sample errors (positive on the calendar row: the calendar errors are larger; the blocktime row shows the same value with the sign flipped). Porkopolis Economics does not publish his method; Live uses a standard form (Bartlett / Newey-West long-run variance, Andrews automatic bandwidth, two-sided normal p-value), which lands near his figures but not on them. His second, bracketed p-value could not be identified, so Live shows none.",
+    "Export CSV downloads the table with full-precision numbers. Not financial advice."
+  ];
+  HELP.trProj = [
+    "Each trend extended to the same day 1, 2, 3, 4, 5, 10, 15 and 20 years after the last close (29 February falls back to 28 February), and to 31 December 2050. Blocktime values and coins use the block height projected at 144 blocks a day from the last close.",
+    "These are the fitted lines carried forward, not forecasts: the further out, the less they mean. Export CSV downloads the table with full-precision numbers and the projected heights. Not financial advice."
+  ];
+  var HELP_TR = {
+    bandMode: [
+      "Applies to the power-law model only: it chooses how the power law's percentile bands are measured. The power trends have no bands.",
+      "Changing it starts a refit of the power-law bands; it does not change anything in the Trends view."
+    ],
+    projectionEndYear: "How far the chart is drawn into the future. The Trends view draws the six lines to that year; the projections table always runs to 31 December 2050.",
+    refitInterval: "How often the app refetches every data source and refits all three models: the power law, the Refraction lines and the four power-trend fits. Default 12 hours. The fits only shift meaningfully as new daily closes arrive."
+  };
   HELP.pctTable = [
     "Each Refraction line's price today and at the same date one, three and five years from now. 'Today' uses the current block height; each horizon adds 144 blocks per calendar day (one block every ten minutes), so those heights - and everything evaluated at them - are projections.",
     "Read a row as 'price has closed below this line on that share of all days so far'. The 50% row is the model's fair value. The cards above the table show the last completed daily close, where it sat on the ladder, and the fair value on that day.",
@@ -2614,6 +3054,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       out.push("Refraction: " + rfPub.source + "'s anchor and decay coefficients as published with his tables" + (rfPub.asOf ? " for the daily close of " + fmtAsOf(rfPub.asOf) : "") +
         " (b1 = " + rfPub.b1 + ", c = " + rfPub.c + "). The nine lines are implied by those tables: he does not state where each one sits, so their positions are inferred by the app. Percentiles read between the nine lines are estimates, marked with ≈.");
       if (rfPub.note) out.push("Source note: " + rfPub.note);
+      if (trPub) out.push("Trends: " + trPub.source + "'s six power trends" + (trPub.asOf ? " as printed on " + fmtAsOf(trPub.asOf) : "") +
+        ". His A, B, R², error and Diebold-Mariano figures are shown as printed; the lines use constants back-solved to reproduce his table, on the app's own dates and block heights.");
     }
     return out.concat(HELP.valuesSwitch.slice(1));
   }
@@ -2651,11 +3093,14 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     var pub = pubActive(), rfm = rfActive(), body;
     if (pub && rfm && HELP_PUB_RF[key] != null) body = HELP_PUB_RF[key];
     else if (pub && !rfm && HELP_PUB_PL[key] != null) body = HELP_PUB_PL[key];
+    else if (trActive() && HELP_TR[key] != null) body = HELP_TR[key];
     else body = (rfm && HELP_RF[key] != null) ? HELP_RF[key] : HELP[key];
     if (key === "valuesSwitch") body = valuesHelp();
     if (key === "modelSwitch" || key === "model") {
       var reason = rfUnavailableReason();
       if (reason) body = (Array.isArray(body) ? body : [body]).concat(["Refraction: " + reason]);
+      var trReason = trUnavailableReason();
+      if (trReason) body = (Array.isArray(body) ? body : [body]).concat(["Trends: " + trReason]);
     }
     if (key === "valuesSwitch" || key === "fitSource") {
       var pr = pubUnavailableReason();
@@ -2797,8 +3242,13 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     values: function () { return pubActive() ? "published" : "live"; },
     help: helpBody,
     // the page's current decision, for the boot-harness tests
-    mode: function () { return rfActive() ? "refraction" : "powerLaw"; },
-    unavailableReason: rfUnavailableReason
+    mode: function () { return rfActive() ? "refraction" : (trActive() ? "trends" : "powerLaw"); },
+    unavailableReason: rfUnavailableReason,
+    // v0.5.0 power trends: pure CSV builders and formatting, the file names, the reason
+    tr: {
+      statsCsv: buildTrStatsCsv, projCsv: buildTrProjCsv, csvName: trCsvName, fmtUsd: fmtTrUsd,
+      unavailableReason: trUnavailableReason, current: function () { return trActive() ? curTr() : null; }
+    }
   };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
