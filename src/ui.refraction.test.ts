@@ -935,7 +935,7 @@ test("Published power law: the explainer and the help popovers describe the publ
   assert.ok(vh.includes("Source note: " + PUB_BLOCK.powerLaw.note) && vh.includes("Source note: " + PUB_BLOCK.refraction.note), "notes shown");
   assert.ok(/Porkopolis Economics's calendar price trend/.test(vh) && /different data, a different clock and a different date/.test(vh) && !/commonly/.test(vh), vh);
   // the client strings keep no copy of the published coefficients
-  for (const n of ["1.0117", "5.82", "5.722", "0.1968", "-29.445", "1.783144", "2.56963", "5.706928", "5.529186", "6.310509", "6.118487"]) {
+  for (const n of ["1.0117", "5.82", "5.722", "0.1968", "-29.445", "1.783144", "2.56983581", "5.706917052", "5.529186", "6.310509", "6.118487"]) {
     assert.ok(!APP_JS.includes(n) && !CHART_JS.includes(n) && !DASHBOARD_HTML.replace(APP_JS, "").replace(CHART_JS, "").includes(n), "client carries " + n);
   }
   const bt = String.fromCharCode(96);

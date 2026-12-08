@@ -56,8 +56,10 @@ releaseNotes: |
   v0.3.0. Live refit for the power law and Refraction is unchanged.
 
   Caveats, in short: his printed B values are rounded, so the published lines use constants
-  back-solved from his table, and the block-time ones do not reproduce his earliest values because
-  his block-height series is not published; he does not publish his Diebold-Mariano method, so the
+  back-solved from his table; the calendar price line matches every printed value, while one
+  block-time projection lands one unit off in the last printed digit and the block-time lines do
+  not reproduce his earliest values, because his block-height series is not published; he does not
+  publish his Diebold-Mariano method, so the
   app uses a standard form that lands near his figures but not on them; and his price history
   starts a few weeks earlier than the app's, so the Live fits differ slightly from his. The trends
   describe past data and are not forecasts.

@@ -387,7 +387,7 @@ test("CSV exports: full precision, BOM + CRLF, file names for Live and Published
   assert.deepEqual(p.downloads.map((d) => d.name), ["btc-trends-statistics_published_2026-12-08.csv", "btc-trends-projections_published_2026-12-08.csv"]);
   const ps = p.downloads[0]!.text.slice(1).split("\r\n");
   assert.ok((ps[0] as string).endsWith(",DM p-value,DM bracketed p-value,Line A (back-solved),Line B (back-solved)"));
-  assert.ok((ps[2] as string).endsWith(",1.484,blocktime,0.138,0.142,2.56963e-17,5.706928"), String(ps[2]));
+  assert.ok((ps[2] as string).endsWith(",1.484,blocktime,0.138,0.142,2.56983581e-17,5.706917052"), String(ps[2]));
   assert.ok((ps[1] as string).endsWith(",,,,"), "data rows have no test or line constants: " + ps[1]);
   assert.ok(!/NaN|Infinity|undefined/.test(st + p.downloads[0]!.text + p.downloads[1]!.text));
 });
@@ -506,7 +506,7 @@ test("the shell carries every Trends id, hidden by default; no published number 
   for (const id of ["trQtyCtl", "trLegendMain", "trReadouts", "trStatsCard", "trProjCard", "explainPanelTr", "chartTitleTr"]) {
     assert.ok(new RegExp('id="' + id + '"[^>]*style="display:none"').test(DASHBOARD_HTML), "#" + id + " not hidden by default");
   }
-  for (const n of ["2.56963", "5.706928", "8.5162", "1.0922e-11", "3.009181", "1.484", "1.665", "0.9613", "8 Dec 2026", "2010-05-22"]) {
+  for (const n of ["2.56983581", "5.706917052", "8.5162", "1.0922e-11", "3.009181", "1.484", "1.665", "0.9613", "8 Dec 2026", "2010-05-22"]) {
     assert.ok(!APP_JS.includes(n) && !CHART_JS.includes(n), "client carries " + n);
   }
 });

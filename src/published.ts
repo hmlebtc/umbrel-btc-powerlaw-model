@@ -14,8 +14,8 @@
  *
  * Power law — Porkopolis Economics' calendar price power trend, from his "power trend"
  * page as shown on 8 Dec 2026 (since v0.5.0; it replaces the set shown by v0.3.0-v0.4.0):
- *     price = 2.56963e-17 x (1 + days since 2009-01-03)^5.706928
- * i.e. n = 5.706928, a = log10(2.56963e-17) and a clock offset tOffset = 1 (his calendar
+ *     price = 2.56983581e-17 x (1 + days since 2009-01-03)^5.706917052
+ * i.e. n = 5.706917052, a = log10(2.56983581e-17) and a clock offset tOffset = 1 (his calendar
  * clock counts 2009-01-03 as day 1), so the app's own convention reads
  * log10(price) = a + n * log10(t + tOffset), t = whole days since the genesis block. He
  * prints A = 2.57e-17 and B = 5.71; because the printed B is rounded, the line uses the
@@ -28,13 +28,17 @@
  * kept for display only. The LINES use constants back-solved to reproduce his printed
  * table, with the app's clocks (calendar x = 1 + days since 2009-01-03, blocktime
  * x = 1 + h/144):
- *     price calendar      A 2.56963e-17   B 5.706928
+ *     price calendar      A 2.56983581e-17  B 5.706917052
  *     price blocktime     A 8.5162e-17    B 5.529186
  *     market cap calendar A 3.009181e-12  B 6.310509
  *     market cap blocktime A 1.0922e-11   B 6.118487
- * The calendar constants reproduce his printed latest values and projections within their
- * rounding. The blocktime constants reproduce his latest values and projections with the
- * app's heights (h = 979214 on 2026-12-07, 144 blocks a day after it), but NOT his printed
+ * The calendar price constants are the solution of a linear program over every printed
+ * calendar price cell (first value $0.07 on 2010-05-22, $154.35K on 2026-12-08, the 1-20 year
+ * anniversaries and 31 Dec 2050) and reproduce all of them within their rounding; the market
+ * cap calendar constants reproduce his printed projections. The blocktime constants reproduce
+ * his latest values and projections with the app's heights (h = 979214 on 2026-12-07, 144
+ * blocks a day after it) except one cell, the 3-year blocktime price ($302.25K against his
+ * $302.26K, one unit in the last printed digit), but NOT his printed
  * A (8.60e-17 / 1.10e-11) or his 2010 values: his block-height series is not published.
  * His price history starts 2010-05-22 while Coin Metrics' starts 2010-07-18, which is why
  * the app's Live refit lands near, not on, his numbers. His Diebold-Mariano method is not
@@ -136,14 +140,14 @@ function deepFreeze<T>(o: T): T {
 
 /** Porkopolis Economics' calendar price trend, 8 Dec 2026 (constants back-solved; see the header). */
 export const PUBLISHED_POWER_LAW: Readonly<PublishedPowerLaw> = deepFreeze({
-  a: Math.log10(2.56963e-17),
-  n: 5.706928,
+  a: Math.log10(2.56983581e-17),
+  n: 5.706917052,
   tOffset: 1,
   source: 'Porkopolis Economics',
   asOf: '2026-12-08',
   note:
     "The calendar price power trend from Porkopolis Economics' power trend page as shown on 8 Dec 2026, price = A x (1 + days since 2009-01-03)^B. " +
-    'He prints A = 2.57e-17 and B = 5.71; because the printed B is rounded, the line uses A = 2.56963e-17 and B = 5.706928, back-solved so that it ' +
+    'He prints A = 2.57e-17 and B = 5.71; because the printed B is rounded, the line uses A = 2.56983581e-17 and B = 5.706917052, back-solved so that it ' +
     'reproduces his printed values and projections ($154.35K on 8 Dec 2026). It is a trend only: no percentile bands come with it.',
 });
 
@@ -153,7 +157,7 @@ export const PUBLISHED_TRENDS: Readonly<PublishedTrends> = deepFreeze({
   asOf: '2026-12-08',
   dataStart: '2010-05-22',
   lines: {
-    priceCalendar: { A: 2.56963e-17, B: 5.706928 },
+    priceCalendar: { A: 2.56983581e-17, B: 5.706917052 },
     priceBlocktime: { A: 8.5162e-17, B: 5.529186 },
     marketCapCalendar: { A: 3.009181e-12, B: 6.310509 },
     marketCapBlocktime: { A: 1.0922e-11, B: 6.118487 },
@@ -171,8 +175,9 @@ export const PUBLISHED_TRENDS: Readonly<PublishedTrends> = deepFreeze({
   note:
     "Porkopolis Economics' power trend page as shown on 8 Dec 2026. A, B, R2, error and the Diebold-Mariano figures are shown as he prints them. " +
     'His printed B values are rounded, so the lines use constants back-solved to reproduce his printed table, with the app\'s clocks ' +
-    '(calendar x = 1 + days since 2009-01-03, blocktime x = 1 + h/144). The calendar lines reproduce his latest values and projections. ' +
-    'The blocktime lines reproduce his latest values and projections with the app\'s block heights, but not his printed A (8.60e-17 for price, ' +
+    '(calendar x = 1 + days since 2009-01-03, blocktime x = 1 + h/144). The calendar price line reproduces every printed calendar price value within its rounding. ' +
+    'The blocktime lines reproduce his latest values and projections with the app\'s block heights (one cell, the 3-year blocktime price, ' +
+    'lands one unit lower in the last printed digit), but not his printed A (8.60e-17 for price, ' +
     '1.10e-11 for market cap) or his 2010 values, because his block-height series is not published. His price history starts on 22 May 2010, ' +
     "Coin Metrics' daily closes (the app's data) on 18 July 2010, which is one reason the app's Live refit lands near his numbers but not on them. " +
     'He does not publish how his Diebold-Mariano statistic is computed, and his bracketed second p-value could not be identified.',

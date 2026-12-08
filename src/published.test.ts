@@ -53,17 +53,17 @@ function worstOver(rows: PctRows, heights: ReadonlyArray<number>, only?: number[
 
 test("power law: Porkopolis Economics' calendar price trend, x = 1 + days, trend only, dated 8 Dec 2026", () => {
   const p = PUBLISHED_POWER_LAW;
-  assert.equal(p.n, 5.706928);
-  assert.equal(p.a, Math.log10(2.56963e-17));
+  assert.equal(p.n, 5.706917052);
+  assert.equal(p.a, Math.log10(2.56983581e-17));
   assert.equal(p.tOffset, 1);
   assert.equal(p.source, 'Porkopolis Economics');
   assert.equal(p.asOf, '2026-12-08');
   assert.ok(p.note.length > 20);
   assert.deepEqual(Object.keys(p).sort(), ['a', 'asOf', 'n', 'note', 'source', 'tOffset'], 'no bands or other fields');
-  // the formula: 2.56963e-17 x (1 + t)^5.706928, t = whole days since 2009-01-03
+  // the formula: 2.56983581e-17 x (1 + t)^5.706917052, t = whole days since 2009-01-03
   for (const d of ['2015-06-01', '2026-12-01', '2035-01-01']) {
     const t = tDays(d);
-    assert.ok(rel(trendUsdAt(p.a, p.n, t + p.tOffset), 2.56963e-17 * Math.pow(1 + t, 5.706928)) < 1e-12, d);
+    assert.ok(rel(trendUsdAt(p.a, p.n, t + p.tOffset), 2.56983581e-17 * Math.pow(1 + t, 5.706917052)) < 1e-12, d);
   }
   // his printed $154.35K on 2026-12-08 (t = 6548), and it is the same line as the trends set's
   assert.equal(tDays('2026-12-08'), 6548);
@@ -122,14 +122,30 @@ function checkPrinted(key: TrendKey, from: string, expected: string[], skipFirst
   return misses;
 }
 
-// The constants were fixed from a joint back-solve (price and price x coins together), so a
-// few printed cells are missed by ONE unit of the last printed digit. They are named here,
-// not hidden behind a looser tolerance; every other cell is within the printed rounding.
-test('published trends: calendar price vs his printed latest value and projections', () => {
+// The calendar price constants are a linear-program solution over every printed calendar price
+// cell: ALL of them must be within the printed rounding, with no exceptions. A cell that misses
+// elsewhere is named (never hidden behind a looser tolerance) and must be within one unit.
+test('published trends: calendar price reproduces every printed cell (first value, latest, projections)', () => {
   const misses = checkPrinted('priceCalendar', CAL_TODAY, [
     '$154.35K', '$210.34K', '$282.34K', '$373.27K', '$487.09K', '$628.14K', '$1.94M', '$4.96M', '$11.11M', '$19.85M',
   ]);
-  assert.deepEqual(misses, [['4y', '$487.09K', '$487.10K'], ['5y', '$628.14K', '$628.15K']]);
+  assert.deepEqual(misses, []);
+  // his first value, $0.07 on 2010-05-22 (x = 1 + 504)
+  const first = trendValueAt(publishedTrendParams(), 'priceCalendar', '2010-05-22', 0);
+  assert.ok(Math.abs(first - 0.07) <= 0.005, 'first value ' + first);
+});
+
+test('published trends: price x coins on the calendar clock vs his printed cells (coins at the app heights)', () => {
+  const p = publishedTrendParams();
+  // first value $196.30K at h = 57093 on 2010-05-22
+  const first = trendValueAt(p, 'priceCoinsCalendar', '2010-05-22', 57093);
+  assert.equal(printed(first), '$196.30K');
+  const misses = checkPrinted('priceCoinsCalendar', CAL_TODAY, [
+    '$3.11T', '$4.27T', '$5.76T', '$7.64T', '$10.02T', '$12.97T', '$40.39T', '$103.78T', '$232.92T', '$416.57T',
+  ]);
+  // Two far cells miss by one unit with the app's projected heights (979214 on 2026-12-07 +144/day);
+  // his coins there depend on heights he does not publish. Named, not loosened.
+  assert.deepEqual(misses, [['20y', '$232.92T', '$232.91T'], ['2050-12-31', '$416.57T', '$416.56T']]);
 });
 
 test('published trends: calendar market cap vs his printed projections from 2026-12-05', () => {
@@ -152,7 +168,7 @@ test('published trends: the set, its printed values and its note are what was de
   assert.equal(t.asOf, '2026-12-08');
   assert.equal(t.dataStart, '2010-05-22');
   assert.deepEqual(t.lines, {
-    priceCalendar: { A: 2.56963e-17, B: 5.706928 },
+    priceCalendar: { A: 2.56983581e-17, B: 5.706917052 },
     priceBlocktime: { A: 8.5162e-17, B: 5.529186 },
     marketCapCalendar: { A: 3.009181e-12, B: 6.310509 },
     marketCapBlocktime: { A: 1.0922e-11, B: 6.118487 },
@@ -197,7 +213,7 @@ test('published trends: tables carry his printed statistics, values from the lin
   assert.equal(row('priceCoinsBlocktime').r2, 0.9672, 'carries its price fit');
   assert.equal(row('priceCoinsBlocktime').rmse, null);
   // the last value is at the app's last observation date, from the line constants
-  assert.ok(rel(row('priceCalendar').lastValue as number, 2.56963e-17 * Math.pow(1 + tDays('2026-12-07'), 5.706928)) < 1e-12);
+  assert.ok(rel(row('priceCalendar').lastValue as number, 2.56983581e-17 * Math.pow(1 + tDays('2026-12-07'), 5.706917052)) < 1e-12);
   const block = publishedTrendsBlock(anchor);
   assert.ok(block.tables && block.tables.projections.rows.length === 6);
   assert.equal(publishedTrendsBlock(null).tables, undefined, 'no anchor, no tables');
@@ -245,7 +261,7 @@ test('the sets are frozen; the API block is a plain copy with the documented key
   assert.deepEqual(Object.keys(b).sort(), ['powerLaw', 'refraction', 'trends']);
   assert.deepEqual(Object.keys(b.trends).sort(), ['asOf', 'dataStart', 'dieboldMariano', 'lines', 'note', 'printed', 'source']);
   b.trends.lines.priceCalendar.A = 1;
-  assert.equal(PUBLISHED_TRENDS.lines.priceCalendar.A, 2.56963e-17, 'the block must not alias the constants');
+  assert.equal(PUBLISHED_TRENDS.lines.priceCalendar.A, 2.56983581e-17, 'the block must not alias the constants');
   assert.deepEqual(Object.keys(b.refraction).sort(), [
     'alpha', 'asOf', 'b0', 'b1', 'c', 'dataEnd', 'dataStart', 'gridOffsets', 'gridPcts', 'note', 'points', 'source',
   ]);
@@ -335,7 +351,7 @@ test('no other runtime module carries a published coefficient', () => {
   const needles = ['-29.445', '5.722', '0.1968', '1.783144', '0.530684',
     '24 Nov 2026', '2026-11-24', 'better than 0.1%', '0.05%', '0.07%',
     // v0.5.0: Porkopolis' power-trend constants, printed values, date and data start
-    '2.56963e-17', '5.706928', '8.5162e-17', '5.529186', '3.009181e-12', '6.310509', '1.0922e-11', '6.118487',
+    '2.56983581e-17', '5.706917052', '8.5162e-17', '5.529186', '3.009181e-12', '6.310509', '1.0922e-11', '6.118487',
     '2.57e-17', '8.6e-17', '3.01e-12', '1.1e-11', '0.9613', '0.9672', '0.9644', '0.9718', '1.484', '1.665', '0.142', '0.062',
     '2026-12-08', '8 Dec 2026', '2010-05-22', '22 May 2010', '154.35',
     // the set v0.5.0 replaced must not come back anywhere

@@ -407,13 +407,16 @@ market cap blocktime `1.10e-11`, `6.12`, `0.9718`, `0.687`; Diebold-Mariano `+1.
 for price and `+1.665 / -1.665`, p 0.096 [0.062] for market cap.
 
 Because his printed B values are rounded, the lines use constants back-solved so that they reproduce his printed
-table, with the clocks defined above: price calendar `A = 2.56963e-17`, `B = 5.706928`; market cap calendar
+table, with the clocks defined above: price calendar `A = 2.56983581e-17`, `B = 5.706917052`; market cap calendar
 `A = 3.009181e-12`, `B = 6.310509`; price blocktime `A = 8.5162e-17`, `B = 5.529186`; market cap blocktime
-`A = 1.0922e-11`, `B = 6.118487`. The calendar constants give $154.35K on 8 Dec 2026 and reproduce his printed
-projections; tested against every printed cell, all are within the printed rounding except two (the 4- and
-5-year calendar price cells, $487.10K and $628.15K against his $487.09K and $628.14K). The blocktime constants
-reproduce his latest values and projections with the app's heights (979,214 on 7 Dec 2026, 144 blocks a day
-after it; one cell, the 3-year blocktime price, lands at $302.25K against $302.26K), but **not** his printed A
+`A = 1.0922e-11`, `B = 6.118487`. The calendar price constants are the solution of a linear program over every
+printed calendar price cell and reproduce all of them within the printed rounding: $0.07 on 22 May 2010,
+$154.35K on 8 Dec 2026 and every projection. The market cap calendar constants reproduce his printed
+projections. Price x coins on the calendar clock reproduces his first value ($196.30K) and every cell but two
+far ones, which land one unit lower with the app's projected heights ($232.91T and $416.56T against his
+$232.92T and $416.57T at 20 years and on 31 Dec 2050). The blocktime constants reproduce his latest values and
+projections with the app's heights (979,214 on 7 Dec 2026, 144 blocks a day after it) except one cell, the
+3-year blocktime price, which lands at $302.25K against his $302.26K, but **not** his printed A
 (8.60e-17 / 1.10e-11) or his 2010 values, because his block-height series is not published. The constants live
 only in `src/published.ts`; Live never reads them.
 
@@ -460,8 +463,8 @@ single row of the 24 Nov table; the others are solved with the coefficients pinn
 above (the 1% value from the table's single 1% cell).
 
 **Published power law.** Since v0.5.0, Porkopolis Economics' calendar price power trend from his power trend
-page as shown on 8 Dec 2026, `price = 2.56963e-17 x (1 + days since 2009-01-03)^5.706928`: `n = 5.706928`,
-`a = log10(2.56963e-17)` and a clock offset `tOffset = 1` in this app's convention
+page as shown on 8 Dec 2026, `price = 2.56983581e-17 x (1 + days since 2009-01-03)^5.706917052`: `n = 5.706917052`,
+`a = log10(2.56983581e-17)` and a clock offset `tOffset = 1` in this app's convention
 `log10(price) = a + n * log10(t + tOffset)` (his calendar clock counts 2009-01-03 as day 1, the app's `t` as day
 0). He prints `A = 2.57e-17` and `B = 5.71`; because the printed B is rounded, the line uses the back-solved
 constants of the Published trends set (see [Trends](#trends)), which give $154.35K on 8 Dec 2026, his printed
@@ -738,8 +741,8 @@ this app tries to surface these caveats rather than bury them:
   read between the nine lines is an estimate. The set is a snapshot of one day (24 Nov 2026) and does not
   update with the chain.
 - **Published values: the power-law and trends constants are back-solved.** His printed A and B are rounded,
-  so the lines use constants back-solved from his printed table; two calendar price projections and one
-  blocktime projection land one unit off in the last printed digit, and the blocktime constants do not
+  so the lines use constants back-solved from his printed table; one blocktime price projection (and two far
+  price x coins cells) land one unit off in the last printed digit, and the blocktime constants do not
   reproduce his printed A or his 2010 values (his block-height series is not published). The power-law set is
   a trend only: no bands, so no percentile, `R²` or `sigma` in that mode.
 - **Trends: the Diebold-Mariano method is a reconstruction.** Porkopolis Economics does not publish his method;
