@@ -435,3 +435,22 @@ test('statistics on a tiny hand-checked anchor: y = 1 * x^1 on the calendar cloc
   assert.equal(t.projections.columns[0]?.h, 100000 + 144 * 365);
   assert.equal(t.projections.rows[0]?.values[0], 1 + dayIndex('2012-01-01'));
 });
+
+test('data-row TTM is null when the nearest earlier close is more than 7 days before the 365-day date', () => {
+  const one = { A: 1, B: 1 };
+  const stats = { intercept: 1, slope: 1, r2: 1, rmse: 0.5, bias: 0 };
+  const tables = (prevDate: string) => buildTrendTables({ priceCalendar: one, priceBlocktime: one, marketCapCalendar: one, marketCapBlocktime: one },
+    trendAnchorOf([{ date: prevDate, h: 52000, usd: 1 }, { date: '2011-01-01', h: 100000, usd: 4 }]),
+    { priceCalendar: stats, priceBlocktime: stats, marketCapCalendar: stats, marketCapBlocktime: stats }, { price: null, marketCap: null });
+  // 2010-01-01 is the 365-day date: 7 days earlier is still used, 8 days earlier is not
+  const ok = tables('2009-12-25');
+  assert.equal(ok.statistics[0]?.ttm, 3);
+  assert.ok(ok.statistics[5]?.ttm !== null);
+  const gap = tables('2009-12-24');
+  assert.equal(gap.statistics[0]?.ttm, null, 'price data TTM');
+  assert.equal(gap.statistics[5]?.ttm, null, 'market cap data TTM');
+  // nothing else changes: CAGR, multiple and the trend rows' TTM are still computed
+  assert.ok(gap.statistics[0]?.cagr !== null && gap.statistics[0]?.multiple !== null);
+  assert.equal(gap.statistics[1]?.ttm, 729 / 364 - 1, 'trend-row TTM is still the exact 365-day change');
+  assert.equal(gap.statistics[1]?.lastValue, 1 + dayIndex('2011-01-01'));
+});

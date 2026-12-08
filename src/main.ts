@@ -101,14 +101,20 @@ function main(): void {
     log(`${APP_NAME} v${APP_VERSION} (${GIT_SHA}) listening on 0.0.0.0:${port}`);
     log(`data dir: ${dataDir}${mock ? ' (MOCK mode)' : ''}`);
     // Boot job (R5): initial-sync when there is no data; one ordinary refit when an
-    // upgrade finds a model without Refraction and no heights yet.
+    // upgrade finds a model without Refraction and no heights yet, or (v0.5.0) a model
+    // without power trends while heights are stored.
     const bootJob = startupJobKind(priceStore.count(), modelStore.current(), heightStore.count());
     if (bootJob === 'initial-sync') {
       log('no prior data — starting initial sync');
       jobRunner.start('initial-sync');
     } else if (bootJob === 'refit') {
-      log('upgrade detected (no Refraction fit, no heights) — starting a refit');
-      events.add('system', 'upgrade: starting a refit to build block heights and the Refraction fit');
+      if (heightStore.count() > 0) {
+        log('upgrade detected (no power trends fit) — starting a refit');
+        events.add('system', 'upgrade: starting a refit to fit the power trends');
+      } else {
+        log('upgrade detected (no Refraction fit, no heights) — starting a refit');
+        events.add('system', 'upgrade: starting a refit to build block heights and the Refraction fit');
+      }
       jobRunner.start('refit');
     }
     scheduler.start();

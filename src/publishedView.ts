@@ -44,7 +44,7 @@ export function publishedTrendTables(anchor: TrendAnchor): TrendTables {
   return buildTrendTables(publishedTrendParams(), anchor, stats, {
     price: { statistic: dm.price.statistic, pValue: dm.price.pValue, bracketPValue: dm.price.bracketPValue },
     marketCap: { statistic: dm.marketCap.statistic, pValue: dm.marketCap.pValue, bracketPValue: dm.marketCap.bracketPValue },
-  });
+  }, { fitEnd: { price: PUBLISHED_TRENDS.fitEnd.price, marketCap: PUBLISHED_TRENDS.fitEnd.marketCap } });
 }
 
 /** `/api/model.published.trends`: the static set, plus its tables when the live fit supplies an anchor. */

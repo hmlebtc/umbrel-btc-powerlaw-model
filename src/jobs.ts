@@ -229,7 +229,9 @@ export const HEIGHT_FETCH_CAP_MS = 30_000;
  * Which job (if any) to start at boot (R5). No prices or no model -> `initial-sync`.
  * A model that predates Refraction (no `refraction` block) with an empty height store
  * -> one ordinary `refit` right away, so the upgrade does not wait up to
- * refitIntervalHours for the first Refraction fit. Otherwise nothing.
+ * refitIntervalHours for the first Refraction fit. (v0.5.0) Likewise a model without a
+ * `trends` block while block heights are stored -> one `refit`, so the Trends mode appears
+ * shortly after an update instead of at the next scheduled refit. Otherwise nothing.
  */
 export function startupJobKind(
   priceCount: number,
@@ -238,6 +240,7 @@ export function startupJobKind(
 ): JobKind | null {
   if (priceCount === 0 || current === null) return 'initial-sync';
   if (!current.refraction && heightCount === 0) return 'refit';
+  if (!current.trends && heightCount > 0) return 'refit';
   return null;
 }
 

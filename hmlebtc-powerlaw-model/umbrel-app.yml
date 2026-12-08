@@ -56,16 +56,18 @@ releaseNotes: |
   v0.3.0. Live refit for the power law and Refraction is unchanged.
 
   Caveats, in short: his printed B values are rounded, so the published lines use constants
-  back-solved from his table; the calendar price line matches every printed value, while one
-  block-time projection lands one unit off in the last printed digit and the block-time lines do
-  not reproduce his earliest values, because his block-height series is not published; he does not
-  publish his Diebold-Mariano method, so the
-  app uses a standard form that lands near his figures but not on them; and his price history
+  back-solved from his table; evaluated on his dates they reproduce his printed values except three
+  cells that land one unit off in the last printed digit (the 3-year block-time price and two far
+  price x coins cells), the published projection columns count from the app's last close rather than
+  his date, and the block-time lines do not reproduce his earliest values, because his block-height
+  series is not published; he does not publish his Diebold-Mariano method, so the app uses a
+  standard form that lands near his figures but not on them; and his price history
   starts a few weeks earlier than the app's, so the Live fits differ slightly from his. The trends
   describe past data and are not forecasts.
 
-  Trends appear after the first refit following this update: a model saved by an earlier version
-  has none, and the pill says so until then. No data or settings migration needed. Not financial
+  Trends appear after the first refit following this update, which the app starts on its own
+  shortly after it starts: a model saved by an earlier version has none, and the pill says so
+  until then. No data or settings migration needed. Not financial
   advice.
 
   v0.4.0 - two new lines under the Refraction model's 0.1% floor: Record low and Stress.

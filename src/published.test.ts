@@ -155,6 +155,19 @@ test('published trends: calendar market cap vs his printed projections from 2026
   assert.deepEqual(misses, []);
 });
 
+test('published trends: market cap blocktime from 2026-12-05 (h = 978943, +144/day) reproduces all nine printed cells', () => {
+  const p = publishedTrendParams();
+  const from = '2026-12-05';
+  const hFor = (d: string): number => 978943 + 144 * Math.round((Date.parse(d) - Date.parse(from)) / 86400000);
+  const dates = [...[1, 2, 3, 4, 5, 10, 15, 20].map((y) => addYearsSameDay(from, y)), '2050-12-31'];
+  const want = ['$4.23T', '$5.73T', '$7.66T', '$10.10T', '$13.16T', '$42.64T', '$114.19T', '$266.71T', '$492.48T'];
+  dates.forEach((d, i) => {
+    const v = trendValueAt(p, 'marketCapBlocktime', d, hFor(d));
+    const [pv, half] = parsePrinted(want[i] as string);
+    assert.ok(Math.abs(v - pv) <= half, d + ': ' + printed(v) + ' vs printed ' + want[i]);
+  });
+});
+
 test('published trends: blocktime price with the app heights (979214 on 2026-12-07, +144/day) vs the expected values', () => {
   const misses = checkPrinted('priceBlocktime', CAL_TODAY, [
     '$132.32K', '$176.67K', '$232.68K', '$302.26K', '$388.02K', '$492.78K', '$1.43M', '$3.47M', '$7.47M', '$12.98M',
@@ -171,7 +184,7 @@ test('published trends: the set, its printed values and its note are what was de
     priceCalendar: { A: 2.56983581e-17, B: 5.706917052 },
     priceBlocktime: { A: 8.5162e-17, B: 5.529186 },
     marketCapCalendar: { A: 3.009181e-12, B: 6.310509 },
-    marketCapBlocktime: { A: 1.0922e-11, B: 6.118487 },
+    marketCapBlocktime: { A: 1.092202e-11, B: 6.118487 },
   });
   assert.deepEqual(t.printed, {
     priceCalendar: { A: 2.57e-17, B: 5.71, r2: 0.9613, rmse: 0.729 },
@@ -190,7 +203,8 @@ test('published trends: the set, its printed values and its note are what was de
   assert.equal(t.lines.priceCalendar.A.toExponential(2), '2.57e-17');
   assert.equal(t.lines.marketCapCalendar.A.toExponential(2), '3.01e-12');
   // the note is honest about what the blocktime constants do and do not reproduce
-  for (const n of ['back-solved', 'not his printed A', 'block-height series is not published', '22 May 2010', '18 July 2010',
+  for (const n of ['back-solved', 'do not reproduce his printed A', 'block-height series is not published', '22 May 2010', '18 July 2010',
+    'exactly three cells', '$302.25K against $302.26K', '$232.91T and $416.56T against $232.92T and $416.57T',
     'does not publish how his Diebold-Mariano', 'could not be identified']) {
     assert.ok(t.note.includes(n), 'note lacks: ' + n);
   }
@@ -210,6 +224,11 @@ test('published trends: tables carry his printed statistics, values from the lin
   assert.deepEqual(row('priceBlocktime').dm, { statistic: -1.484, pValue: 0.138, bracketPValue: 0.142, vs: 'calendar' });
   assert.deepEqual(row('marketCapBlocktime').dm, { statistic: -1.665, pValue: 0.096, bracketPValue: 0.062, vs: 'calendar' });
   assert.equal(row('priceBlocktime').errorRank, 1, 'his printed errors rank blocktime first');
+  // "Fit end" is his date, not the app's last close (which would drift forward daily)
+  for (const k of ['priceCalendar', 'priceBlocktime', 'priceCoinsCalendar', 'priceCoinsBlocktime']) assert.equal(row(k).fitEnd, '2026-12-08', k);
+  for (const k of ['marketCapCalendar', 'marketCapBlocktime']) assert.equal(row(k).fitEnd, '2026-12-05', k);
+  assert.equal(publishedTrendTables(anchorAt('2027-03-01')).statistics[1]?.fitEnd, '2026-12-08', 'does not move with the app');
+  assert.equal(row('priceData').fitEnd, null);
   assert.equal(row('priceCoinsBlocktime').r2, 0.9672, 'carries its price fit');
   assert.equal(row('priceCoinsBlocktime').rmse, null);
   // the last value is at the app's last observation date, from the line constants
@@ -259,7 +278,8 @@ test('the sets are frozen; the API block is a plain copy with the documented key
   assert.ok(Object.isFrozen(PUBLISHED_REFRACTION.gridOffsets));
   const b = publishedModelBlock();
   assert.deepEqual(Object.keys(b).sort(), ['powerLaw', 'refraction', 'trends']);
-  assert.deepEqual(Object.keys(b.trends).sort(), ['asOf', 'dataStart', 'dieboldMariano', 'lines', 'note', 'printed', 'source']);
+  assert.deepEqual(Object.keys(b.trends).sort(), ['asOf', 'dataStart', 'dieboldMariano', 'fitEnd', 'lines', 'note', 'printed', 'source']);
+  assert.deepEqual(b.trends.fitEnd, { price: '2026-12-08', marketCap: '2026-12-05' });
   b.trends.lines.priceCalendar.A = 1;
   assert.equal(PUBLISHED_TRENDS.lines.priceCalendar.A, 2.56983581e-17, 'the block must not alias the constants');
   assert.deepEqual(Object.keys(b.refraction).sort(), [
@@ -351,9 +371,9 @@ test('no other runtime module carries a published coefficient', () => {
   const needles = ['-29.445', '5.722', '0.1968', '1.783144', '0.530684',
     '24 Nov 2026', '2026-11-24', 'better than 0.1%', '0.05%', '0.07%',
     // v0.5.0: Porkopolis' power-trend constants, printed values, date and data start
-    '2.56983581e-17', '5.706917052', '8.5162e-17', '5.529186', '3.009181e-12', '6.310509', '1.0922e-11', '6.118487',
+    '2.56983581e-17', '5.706917052', '8.5162e-17', '5.529186', '3.009181e-12', '6.310509', '1.092202e-11', '6.118487',
     '2.57e-17', '8.6e-17', '3.01e-12', '1.1e-11', '0.9613', '0.9672', '0.9644', '0.9718', '1.484', '1.665', '0.142', '0.062',
-    '2026-12-08', '8 Dec 2026', '2010-05-22', '22 May 2010', '154.35',
+    '2026-12-08', '2026-12-05', '8 Dec 2026', '2010-05-22', '22 May 2010', '154.35',
     // the set v0.5.0 replaced must not come back anywhere
     '1.0117e-17', 'Santostasi'];
   for (const f of files) {

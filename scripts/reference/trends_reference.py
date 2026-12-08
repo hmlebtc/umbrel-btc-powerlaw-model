@@ -17,6 +17,8 @@ Definitions (exact):
   coins(h)  = sum over blocks 0..h of 50 / 2^floor(i/210000)  (genesis included)
   fits      : OLS of ln y on ln x (numpy.polyfit), y > 0; R2 = 1 - SSE/SST,
               RMSE = sqrt(mean e^2), bias = mean e (natural-log units)
+  data TTM  : against the close 365 days earlier, else the nearest earlier one; null when
+              that one is more than 7 days before the 365-day target
   DM        : d = e_cal^2 - e_blk^2; Bartlett LRV with the Andrews (1991) AR(1)
               bandwidth L = 1.1447 (alpha1 n)^(1/3), capped at n-1; two-sided normal p.
 
@@ -43,6 +45,7 @@ ERA = 210000
 YEARS = [1, 2, 3, 4, 5, 10, 15, 20]
 FIXED = "2050-12-31"
 H_OFFSET = -5
+TTM_MAX_GAP_DAYS = 7
 
 
 def d_of(s):
@@ -176,8 +179,10 @@ def run(dates, hs, ps):
         l = last[2] if isp else last[2] * coins(last[1])
         y = (yb[2] if isp else yb[2] * coins(yb[1])) if yb else None
         cal = trend_value(P, "priceCalendar" if isp else "marketCapCalendar", last[0], last[1])
+        # data-row TTM only when the observation used is within 7 days of the 365-day target
+        ok = yb is not None and days_between(yb[0], target) <= TTM_MAX_GAP_DAYS
         rows[key] = dict(firstValue=f, lastValue=l, multiple=l / cal, cagr=cagr(f, l),
-                         ttm=(l / y - 1) if y else None)
+                         ttm=(l / y - 1) if (y and ok) else None)
     for key in TREND_KEYS:
         f = trend_value(P, key, first[0], first[1])
         l = trend_value(P, key, last[0], last[1])

@@ -289,6 +289,9 @@ test("Trends / Live: readouts, both tables, captions and the corner note come fr
   for (const v of [pc.intercept.toExponential(2), pc.slope.toFixed(2), pc.r2.toFixed(4), pc.rmse.toFixed(3), "2 of 2", "vs blocktime"]) assert.ok(r1.includes(v), v + " missing: " + r1);
   assert.ok(r1.includes((pc.dm.statistic >= 0 ? "+" : "") + pc.dm.statistic.toFixed(3)), r1);
   assert.ok(!r1.includes("["), "Live shows no bracketed p-value");
+  // bias in his style: signed, three decimals (full precision in the CSV and API)
+  assert.ok(r1.includes("<td>" + (pc.bias < 0 ? "-" : "+") + Math.abs(pc.bias).toFixed(3) + "</td>"), r1);
+  assert.ok(/<td>[+-]0\.000<\/td>/.test(r1), r1);
   assert.ok(!r1.includes("not published"));
   // captions in his style
   const caps = b.el("trCaptions").innerHTML;
@@ -359,7 +362,15 @@ test("Trends / Published: his printed figures labelled 'as printed', bias not pu
   assert.equal(b.el("bandModeNote").textContent, "Power trends · published (Porkopolis Economics, 8 Dec 2026) · lines back-solved from his table");
   const fmt = (b.app.tr as { fmtUsd(v: number): string }).fmtUsd;
   assert.equal(b.el("tr_v_trPc").textContent, fmt(ST_PUB.values.priceCalendar as number));
-  assert.ok(b.el("trExplainValues").textContent.includes("not his printed A"), "the note is shown");
+  assert.ok(b.el("trExplainValues").textContent.includes("do not reproduce his printed A"), "the note is shown");
+  assert.ok(b.el("trExplainValues").textContent.includes("anniversaries of that last close, so they differ from his printed cells, which are anchored on his own dates (8 Dec 2026 for price, 5 Dec 2026 for market cap)"));
+  assert.ok(b.el("trProjFoot").textContent.includes("projected from the app's last close, so these columns differ from his printed cells"));
+  // Fit end shows his dates; the CSV carries them too
+  assert.ok((rows[1] as string).includes("<td>2026-12-08</td>") && (rows[6] as string).includes("<td>2026-12-05</td>"));
+  click(b, "trStatsCsvBtn");
+  const csv = b.downloads[0]!.text.slice(1).split("\r\n");
+  assert.ok((csv[2] as string).startsWith('"Price power trend, calendar",2009-01-03,2026-12-08,'), String(csv[2]));
+  assert.ok((csv[7] as string).startsWith('"Market cap power trend, calendar",2009-01-03,2026-12-05,'), String(csv[7]));
   assert.ok(b.el("trStatsFoot").textContent.includes("method not identified"));
 });
 
@@ -506,7 +517,7 @@ test("the shell carries every Trends id, hidden by default; no published number 
   for (const id of ["trQtyCtl", "trLegendMain", "trReadouts", "trStatsCard", "trProjCard", "explainPanelTr", "chartTitleTr"]) {
     assert.ok(new RegExp('id="' + id + '"[^>]*style="display:none"').test(DASHBOARD_HTML), "#" + id + " not hidden by default");
   }
-  for (const n of ["2.56983581", "5.706917052", "8.5162", "1.0922e-11", "3.009181", "1.484", "1.665", "0.9613", "8 Dec 2026", "2010-05-22"]) {
+  for (const n of ["2.56983581", "5.706917052", "8.5162", "1.092202e-11", "3.009181", "1.484", "1.665", "0.9613", "8 Dec 2026", "2010-05-22"]) {
     assert.ok(!APP_JS.includes(n) && !CHART_JS.includes(n), "client carries " + n);
   }
 });

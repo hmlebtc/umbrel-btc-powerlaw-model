@@ -49,6 +49,11 @@ export const PROJECTION_YEARS: readonly number[] = Object.freeze([1, 2, 3, 4, 5,
 export const PROJECTION_FIXED_DATE = '2050-12-31';
 /** Fewest observations a fit accepts. */
 export const TRENDS_MIN_POINTS = 3;
+/**
+ * Data-row TTM: when the observation used for "365 days earlier" is more than this many
+ * days before that date (a gap in the series), the data rows' TTM is null.
+ */
+export const TTM_MAX_GAP_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 const ORIGIN_MS = Date.UTC(2009, 0, 3);
@@ -714,6 +719,12 @@ export interface TrendDmInput {
   bracketPValue?: number | null;
 }
 
+/** Optional overrides of buildTrendTables (the published set's own fit-end dates). */
+export interface TrendTableOptions {
+  /** "Fit end" of the trend rows: price and price x coins rows, and market cap rows. */
+  fitEnd?: { price?: string; marketCap?: string };
+}
+
 /**
  * The statistics table (eight rows) and the projections table (six rows) for one
  * parameter set anchored on one sample. `stats` carries the per-fit numbers shown in
@@ -725,8 +736,13 @@ export function buildTrendTables(
   anchor: TrendAnchor,
   stats: Record<TrendFitKey, TrendRowStats>,
   dm: { price: TrendDmInput | null; marketCap: TrendDmInput | null },
+  options: TrendTableOptions = {},
 ): TrendTables {
-  const { first, last, yearBefore, yearAgo } = anchor;
+  const { first, last, yearAgo } = anchor;
+  // the observation 365 days earlier, or the nearest earlier one within TTM_MAX_GAP_DAYS
+  const target = addDaysIso(last.date, -365);
+  const yearBefore =
+    anchor.yearBefore && daysBetween(anchor.yearBefore.date, target) <= TTM_MAX_GAP_DAYS ? anchor.yearBefore : null;
   const spanDays = daysBetween(first.date, last.date);
   const val = (k: TrendKey, date: string, h: number): number | null => finiteOrNull(trendValueAt(params, k, date, h));
   const mcData = (p: TrendAnchorPoint | null): number | null => (p ? finiteOrNull(p.usd * coinsAt(p.h)) : null);
@@ -797,7 +813,7 @@ export function buildTrendTables(
       label: TREND_STAT_LABELS[key],
       kind: coins ? 'trendCoins' : 'trend',
       fitFrom: TRENDS_ORIGIN,
-      fitEnd: last.date,
+      fitEnd: (isPrice ? options.fitEnd?.price : options.fitEnd?.marketCap) ?? last.date,
       firstDate: first.date,
       firstValue: fv,
       lastDate: last.date,

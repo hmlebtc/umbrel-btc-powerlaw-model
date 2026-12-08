@@ -328,6 +328,8 @@ when the data does.
 Since v0.5.0 the **Trends** pill shows six power trends, after Porkopolis Economics' "power trend" page (as
 shown on 8 December 2026). This is an independent re-implementation: in Live refit every number is computed by
 the app from its own data at each refit; nothing is copied from his page except the Published set (see below).
+The app is not affiliated with, endorsed by, or reviewed by Porkopolis Economics, and any error here is this
+app's, not his.
 
 **Definitions.**
 
@@ -347,7 +349,8 @@ the app from its own data at each refit; nothing is copied from his page except 
 **Data.** The fits use the same sample as the Refraction model: Coin Metrics daily closes with their true
 heights when available, else the app's own daily series joined with the stored heights. If there is no such
 sample (no block heights), there is no trends block and the Trends pill says it is not available yet. A model
-saved by an earlier version has none either; Trends appears after the first refit following the update. A
+saved by an earlier version has none either; Trends appears after the first refit following the update, which
+the app starts on its own shortly after it starts when it finds a model without trends and stored block heights. A
 failure of the trends fit is logged once in Activity and never fails the refit or the other two models.
 
 **Fit statistics table** (eight rows: Price (data); Price power trend, calendar; Price power trend, blocktime;
@@ -357,7 +360,7 @@ and Fit end (the last observation); First date / First value (the first observat
 on that date); Last date / Last value; Multiple (data rows: the last value divided by the calendar trend of
 the same series on that date); CAGR = `(last / first)^(365.25 / days between) - 1`; TTM = the value on the last
 date over the value 365 days earlier, minus 1 (data rows use the observation 365 days earlier, or the nearest
-earlier one); Doubling (trend rows) = `ln 2 / ln(1 + TTM)` in years; Intercept A, Slope B, R², Error (RMSE),
+earlier one; when that one is more than 7 days before the 365-day date, the data rows' TTM is left empty); Doubling (trend rows) = `ln 2 / ln(1 + TTM)` in years; Intercept A, Slope B, R², Error (RMSE),
 Bias; Error rank (1 of 2 / 2 of 2 within each calendar-vs-blocktime pair, the lower error ranking 1); and the
 Diebold-Mariano comparison. Above the table each fit has a caption in his style, ending "the value doubles each
 time the time since the fit began grows by p%", with `p = 2^(1/B) - 1`.
@@ -409,15 +412,20 @@ for price and `+1.665 / -1.665`, p 0.096 [0.062] for market cap.
 Because his printed B values are rounded, the lines use constants back-solved so that they reproduce his printed
 table, with the clocks defined above: price calendar `A = 2.56983581e-17`, `B = 5.706917052`; market cap calendar
 `A = 3.009181e-12`, `B = 6.310509`; price blocktime `A = 8.5162e-17`, `B = 5.529186`; market cap blocktime
-`A = 1.0922e-11`, `B = 6.118487`. The calendar price constants are the solution of a linear program over every
-printed calendar price cell and reproduce all of them within the printed rounding: $0.07 on 22 May 2010,
-$154.35K on 8 Dec 2026 and every projection. The market cap calendar constants reproduce his printed
-projections. Price x coins on the calendar clock reproduces his first value ($196.30K) and every cell but two
-far ones, which land one unit lower with the app's projected heights ($232.91T and $416.56T against his
-$232.92T and $416.57T at 20 years and on 31 Dec 2050). The blocktime constants reproduce his latest values and
-projections with the app's heights (979,214 on 7 Dec 2026, 144 blocks a day after it) except one cell, the
-3-year blocktime price, which lands at $302.25K against his $302.26K, but **not** his printed A
-(8.60e-17 / 1.10e-11) or his 2010 values, because his block-height series is not published. The constants live
+`A = 1.092202e-11`, `B = 6.118487`. The calendar price constants are the solution of a linear program over every
+printed calendar price cell ($0.07 on 22 May 2010, $154.35K on 8 Dec 2026 and every projection). Evaluated on his
+dates (price from 8 Dec 2026, market cap from 5 Dec 2026) with the app's heights (979,214 on 7 Dec 2026, 978,943
+on 5 Dec 2026, 144 blocks a day after), the constants reproduce his printed values and projections within their
+rounding except **exactly three cells, each one unit off in the last printed digit**: the 3-year blocktime price
+($302.25K against his $302.26K) and the 20-year and 31 Dec 2050 price x coins calendar cells ($232.91T and
+$416.56T against his $232.92T and $416.57T). The tests check every cell and name these three. The blocktime
+constants do **not** reproduce his printed A (8.60e-17 / 1.10e-11) or his 2010 values, because his block-height
+series is not published.
+
+In the app, the Published projection columns are anniversaries of the **app's** last close, and the "Fit end"
+column shows his dates (8 Dec 2026 for the price and price x coins rows, 5 Dec 2026 for the market cap rows). So
+the Published projections differ from his printed cells, which are anchored on 8 Dec 2026 (price) and 5 Dec 2026
+(market cap); the constants reproduce his table when evaluated on his dates, as above. The constants live
 only in `src/published.ts`; Live never reads them.
 
 **Caveats.** Each trend is fitted to the same history it is drawn over; a high R² on a log-log fit of a series
@@ -468,7 +476,8 @@ page as shown on 8 Dec 2026, `price = 2.56983581e-17 x (1 + days since 2009-01-0
 `log10(price) = a + n * log10(t + tOffset)` (his calendar clock counts 2009-01-03 as day 1, the app's `t` as day
 0). He prints `A = 2.57e-17` and `B = 5.71`; because the printed B is rounded, the line uses the back-solved
 constants of the Published trends set (see [Trends](#trends)), which give $154.35K on 8 Dec 2026, his printed
-value. It replaces the set shown by v0.3.0 and v0.4.0. It is a trend only. The power-law view keeps the price
+value. It replaces the set shown by v0.3.0 and v0.4.0. The app is not affiliated with, endorsed by, or reviewed
+by Porkopolis Economics. It is a trend only. The power-law view keeps the price
 line, the trend line, the halving markers and the projection, and the year-end table becomes Year | Actual
 close | Trend.
 
@@ -741,8 +750,9 @@ this app tries to surface these caveats rather than bury them:
   read between the nine lines is an estimate. The set is a snapshot of one day (24 Nov 2026) and does not
   update with the chain.
 - **Published values: the power-law and trends constants are back-solved.** His printed A and B are rounded,
-  so the lines use constants back-solved from his printed table; one blocktime price projection (and two far
-  price x coins cells) land one unit off in the last printed digit, and the blocktime constants do not
+  so the lines use constants back-solved from his printed table; exactly three printed cells land one unit
+  off in the last printed digit (the 3-year blocktime price, and the 20-year and 31 Dec 2050 price x coins
+  calendar cells), and the blocktime constants do not
   reproduce his printed A or his 2010 values (his block-height series is not published). The power-law set is
   a trend only: no bands, so no percentile, `R²` or `sigma` in that mode.
 - **Trends: the Diebold-Mariano method is a reconstruction.** Porkopolis Economics does not publish his method;

@@ -574,14 +574,19 @@ test('R4 (job): a hanging height fetch cannot hold up the refit past the cap; th
 });
 
 test('R5: startupJobKind — initial sync, the upgrade refit, or nothing', () => {
-  const rec = (withRefraction: boolean) =>
-    ({ fittedAt: 'x', refraction: withRefraction ? ({} as never) : undefined }) as unknown as FitRecord;
+  const rec = (withRefraction: boolean, withTrends = true) =>
+    ({ fittedAt: 'x', refraction: withRefraction ? ({} as never) : undefined, trends: withTrends ? ({} as never) : undefined }) as unknown as FitRecord;
   assert.equal(startupJobKind(0, rec(true), 10), 'initial-sync'); // no prices
   assert.equal(startupJobKind(5000, null, 10), 'initial-sync'); // no model
   assert.equal(startupJobKind(5000, rec(false), 0), 'refit'); // upgrade: model without Refraction, no heights
   assert.equal(startupJobKind(5000, rec(false), 6000), null); // heights exist: ordinary schedule
   assert.equal(startupJobKind(5000, rec(true), 0), null); // already has Refraction
   assert.equal(startupJobKind(5000, rec(true), 6000), null);
+  // v0.5.0: a model without power trends while heights are stored -> one refit at boot
+  assert.equal(startupJobKind(5000, rec(true, false), 6000), 'refit'); // upgrade from v0.4.0
+  assert.equal(startupJobKind(5000, rec(false, false), 6000), 'refit');
+  assert.equal(startupJobKind(5000, rec(true, false), 0), null); // no heights yet: trends could not be fitted
+  assert.equal(startupJobKind(5000, rec(false, false), 0), 'refit'); // the v0.2.0 rule still applies
 });
 
 // ---------------------------------------------------------------------------

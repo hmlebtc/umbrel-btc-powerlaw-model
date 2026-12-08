@@ -1769,7 +1769,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     var ps = pp ? TR.makeSet(pp, t.anchor) : null;
     if (ps && trTablesOk(pt.tables)) {
       trPub = { set: ps, tables: pt.tables, anchor: t.anchor, published: true, source: String(pt.source || ""),
-                asOf: isoOrNull(pt.asOf), dataStart: isoOrNull(pt.dataStart), note: String(pt.note || "") };
+                asOf: isoOrNull(pt.asOf), dataStart: isoOrNull(pt.dataStart), note: String(pt.note || ""),
+                fitEnd: (pt.fitEnd && isoOrNull(pt.fitEnd.price) && isoOrNull(pt.fitEnd.marketCap)) ? { price: pt.fitEnd.price, marketCap: pt.fitEnd.marketCap } : null };
     }
   }
   function wantTr() { return !!(settingsCache && settingsCache.model === "trends"); }
@@ -1869,7 +1870,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
       setText("bandModeNote", "Power trends · published (" + c.source + (c.asOf ? ", " + fmtAsOf(c.asOf) : "") + ") · lines back-solved from his table");
       setText("trExplainValues", "Published values: " + c.source + "'s numbers as printed" + (c.asOf ? " on " + fmtAsOf(c.asOf) : "") +
         ". A, B, R², error and the Diebold-Mariano figures are shown as he prints them; bias is not published. The lines, values and projections use constants back-solved to reproduce his printed table, evaluated on the app's own dates and block heights (the last close here is " +
-        last.date + "). " + (c.note ? "Source note: " + c.note : ""));
+        last.date + "). The projection columns are therefore anniversaries of that last close, so they differ from his printed cells, which are anchored on his own dates" +
+        (c.fitEnd ? " (" + fmtAsOf(c.fitEnd.price) + " for price, " + fmtAsOf(c.fitEnd.marketCap) + " for market cap)" : "") +
+        "; evaluated on his dates the constants reproduce his table. " + (c.note ? "Source note: " + c.note : ""));
     } else {
       setText("bandModeNote", "Power trends · " + seriesName(c.priceSeries) + " · fit through " + last.date);
       setText("trExplainValues", "Live refit: the four fits are recomputed at every update from the " + seriesName(c.priceSeries) + ", " +
@@ -1904,7 +1907,8 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     out += td(fmtSci(r.intercept)) + td(fmtFix(r.slope, 2)) + td(fmtFix(r.r2, 4));
     if (coins) return out + '<td title="not applicable: the price trend times the coins outstanding">—</td>' + NA + NA + NA;
     out += td(fmtFix(r.rmse, 3));
-    out += pub ? NP : td(isNum(r.bias) ? r.bias.toExponential(1) : "—");
+    // his style: signed, three decimals ("+0.000"); full precision stays in the CSV and API
+    out += pub ? NP : td(isNum(r.bias) ? (r.bias < 0 ? "-" : "+") + Math.abs(r.bias).toFixed(3) : "—");
     out += r.errorRank ? td(r.errorRank + " of 2") : NA;
     var dm = trDmText(r.dm, pub);
     out += dm ? td(dm) : '<td title="not computable on this sample">—</td>';
@@ -1962,7 +1966,9 @@ export const APP_JS: string = String.raw`/* PLAPP_MAIN */
     }
     setHtml("trProjRows", pr);
     setText("trProjFoot", "From the last close on " + P.from + ". Each 'In N years' is the same day N years later (29 February falls back to 28 February); block heights after the last close add 144 a day. " +
-      (pub ? "Published lines: " + c.source + "'s trends with back-solved constants. " : "") + "The lines are extended, not forecast. Not financial advice.");
+      (pub ? "Published lines: " + c.source + "'s trends with back-solved constants, projected from the app's last close, so these columns differ from his printed cells, which are anchored on his own dates" +
+        (c.fitEnd ? " (" + fmtAsOf(c.fitEnd.price) + " for price, " + fmtAsOf(c.fitEnd.marketCap) + " for market cap)" : "") + "; evaluated on his dates the constants reproduce his table. " : "") +
+      "The lines are extended, not forecast. Not financial advice.");
   }
 
   // ---- CSV exports (full precision; BOM + CRLF like the year-end export) ----
