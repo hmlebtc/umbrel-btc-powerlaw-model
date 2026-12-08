@@ -1,0 +1,65 @@
+/**
+ * Golden expected values for the power trends engine tests (src/trends.test.ts).
+ *
+ * SOURCE   : trends_golden.json (sha256 af3194cf8dc42e0319c31df8df33ce4293b12618af2f62002db1fd5995c36913),
+ *            produced by scripts/reference/trends_reference.py (numpy/scipy) on the fixture-era input.
+ * GENERATED: by scripts/gen_trends_golden_ts.py. Do not edit by hand.
+ *
+ * TEST DATA ONLY. The 5,806-row input is not copied here: the test rebuilds it from
+ * HISTORY_FIXTURE + blockCountsFromSnapshot() (h = running sum - 5) and checks `input` first.
+ * Floats are Python repr (shortest round-trip): each literal is the reference's exact double.
+ */
+
+export const TRENDS_GOLDEN = {
+  input: { count: 5806, firstDate: "2010-08-18", lastDate: "2026-07-10", firstH: 75049.0, lastH: 957491.0, sumH: 3065393207.0, sumUsd: 124878220.04 },
+  fits: {
+    priceCalendar: { A: 5.236922314383033e-17, lnA: -37.488212599703616, B: 5.623442968083851, r2: 0.9597687670534659, rmse: 0.6939059324837165, bias: -1.882216203236366e-14, n: 5806 },
+    priceBlocktime: { A: 1.1305739008399678e-16, lnA: -36.71863610725675, B: 5.4972828267291245, r2: 0.9627461766524327, rmse: 0.6677353288741393, bias: 4.728792853904628e-15, n: 5806 },
+    marketCapCalendar: { A: 7.60809324238085e-12, lnA: -25.601808534927116, B: 6.2013258822986534, r2: 0.9646190555079328, rmse: 0.7157993302970082, bias: -1.947322771514763e-14, n: 5806 },
+    marketCapBlocktime: { A: 1.722825420473016e-11, lnA: -24.78447039352106, B: 6.066091921601412, r2: 0.9688539613705701, rmse: 0.6715958217785325, bias: -5.668677147848405e-15, n: 5806 },
+  },
+  dm: {
+    price: { statistic: 1.1010025203312126, pValue: 0.27089556025086403, bandwidth: 431.708715402964, rho: 0.9896503697281308, meanLossDiff: 0.035634973709441055, n: 5806 },
+    marketCap: { statistic: 1.4686286831937216, pValue: 0.14193353058871053, bandwidth: 459.90457050564277, rho: 0.9905829469860973, meanLossDiff: 0.06132773342326302, n: 5806 },
+  },
+  anchor: {
+    first: { date: "2010-08-18", h: 75049.0, usd: 0.07 },
+    last: { date: "2026-07-10", h: 957491.0, usd: 63187.84 },
+    yearBefore: { date: "2025-07-10", h: 904996.0, usd: 111305.27 },
+    yearAgo: { date: "2025-07-10", h: 904996.0 },
+  },
+  /** Statistics-table values per row key (null = not defined for the row). */
+  rows: {
+    priceData: { firstValue: 0.07, lastValue: 63187.84, multiple: 0.47696299362802763, cagr: 1.3698544639299999, ttm: -0.4323014534711609 },
+    marketCapData: { firstValue: 262675.0, lastValue: 1267210805304.0, multiple: 0.4159608074416766, cagr: 1.6334236575700158, ttm: -0.4276193876037251 },
+    priceCalendar: { firstValue: 0.20567951854750127, lastValue: 132479.54420815868, cagr: 1.320058966281929, ttm: 0.39142291021818276, doublingYears: 2.0983673465456434, doublingTimeGrowth: 0.13117881103386186 },
+    priceBlocktime: { firstValue: 0.09860438824478107, lastValue: 117089.51163048173, cagr: 1.4110963896605746, ttm: 0.36331703766310275, doublingYears: 2.236530560291717, doublingTimeGrowth: 0.13438318295104046 },
+    priceCoinsCalendar: { firstValue: 771812.3933494985, lastValue: 2656832547248.452, cagr: 1.5780900311626622, ttm: 0.4028986022997192, doublingYears: 2.04745702924104 },
+    priceCoinsBlocktime: { firstValue: 370012.96688854095, lastValue: 2348190638039.1357, cagr: 1.679252405518754, ttm: 0.3745609279417823, doublingYears: 2.1787875772844063 },
+    marketCapCalendar: { firstValue: 1196442.0534189509, lastValue: 3046466836858.6147, cagr: 1.529640856514309, ttm: 0.43946619152807664, doublingYears: 1.9028268024216335, doublingTimeGrowth: 0.11826013801063917 },
+    marketCapBlocktime: { firstValue: 528148.9289860098, lastValue: 2666398515445.8813, cagr: 1.6409652025469974, ttm: 0.40774413896706063, doublingYears: 2.026814166261554, doublingTimeGrowth: 0.12105012216692512 },
+  } as Record<string, Record<string, number | null>>,
+  projections: {
+    columns: [
+      { years: 1, date: "2027-07-10", h: 1010051.0 },
+      { years: 2, date: "2028-07-10", h: 1062755.0 },
+      { years: 3, date: "2029-07-10", h: 1115315.0 },
+      { years: 4, date: "2030-07-10", h: 1167875.0 },
+      { years: 5, date: "2031-07-10", h: 1220435.0 },
+      { years: 10, date: "2036-07-10", h: 1483523.0 },
+      { years: 15, date: "2041-07-10", h: 1746467.0 },
+      { years: 20, date: "2046-07-10", h: 2009411.0 },
+      { years: null, date: "2050-12-31", h: 2244851.0 },
+    ],
+    rows: {
+      priceCalendar: [180986.6479414341, 243423.66716788438, 322335.08385565336, 421164.65745197784, 543654.1016762098, 1679854.7221182014, 4294940.861085518, 9598935.031234095, 18092887.449655246],
+      priceBlocktime: [157066.49956900254, 207730.78510644706, 270852.4573579346, 348865.53922999534, 444369.3078183268, 1299426.4653866116, 3186308.452924097, 6887993.250782198, 12664764.565472478],
+      priceCoinsCalendar: [3659353198396.161, 4957001966912.888, 6590400672090.191, 8645639133104.001, 11204741616089.904, 35010222356658.902, 89897195771760.47, 201295865667325.3, 379707559206627.44],
+      priceCoinsBlocktime: [3175713811466.95, 4230163493719.935, 5537796865476.718, 7161487804807.522, 9158476429909.281, 27081633245015.527, 66692465402035.11, 144445666067669.72, 265789905257702.28],
+      marketCapCalendar: [4297524315250.525, 5958842412038.925, 8121534829334.287, 10907313991776.707, 14453798507330.973, 50151020822093.836, 141208323936012.84, 342781863221717.3, 689591358396114.8],
+      marketCapBlocktime: [3687142822632.1484, 5019615150676.033, 6727063008544.232, 8894568052509.176, 11616737929505.326, 37958592529353.97, 102129658838609.8, 239110892373244.72, 468244075783296.7],
+    } as Record<string, number[]>,
+  },
+  /** coins(h) by brute-force era summation, keyed by h. */
+  coins: {"0": 50.0, "1": 100.0, "209999": 10500000.0, "210000": 10500025.0, "419999": 15750000.0, "420000": 15750012.5, "57093": 2854700.0, "978943": 20121700.0, "979214": 20122546.875, "6929999": 20999999.99755528, "6930000": 20999999.997555286} as Record<string, number>,
+} as const;
